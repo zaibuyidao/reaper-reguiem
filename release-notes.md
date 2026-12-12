@@ -1,5 +1,11 @@
 # Requiem release notes
 
+## 0.0.4
+
+- Enable **Artwork** in **Show/hide column** or choose **Requiem → Show Artwork Column**. The column starts hidden and is 48 px wide by default. Embedded covers keep their aspect ratio, with at least 1 px between rows. Files without covers leave the cell blank.
+- Artwork loads as you scroll and reuses recent thumbnails when you scroll back. Click the **Artwork** header or choose **Sort column → Artwork** to sort using REAPER’s **Image** metadata.
+- **Waveform** starts first and **Artwork** starts second when enabled. You can move and resize both columns independently. Requiem remembers your layout.
+
 ## 0.0.3
 
 - Open **Requiem → Row height and text size...** in Media Explorer to adjust the file list row height, file list text size, and sidebar text size independently.

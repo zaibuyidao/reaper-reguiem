@@ -1,10 +1,30 @@
 #import <Cocoa/Cocoa.h>
 #include "views.hpp"
+#include "columns.hpp"
 
 @interface RequiemWaveView : NSView
 @property(nonatomic) BOOL preview;
 @end
 @implementation RequiemWaveView
+- (void)columnAction:(NSMenuItem*)item {
+    if(self.superview)PostMessage(GetParent((HWND)self.superview),WM_COMMAND,item.tag,0);
+}
+- (void)menuTracking:(NSNotification*)event {
+    NSMenu* root=event.object;
+    if(![root isKindOfClass:NSMenu.class] || ![root itemWithTag:42172] ||
+       !media::extendHeaderMenu((HMENU)root))return;
+    // The context menu returns a command to REAPER. Give just the added
+    // items a separate target, leaving all of Apple's native items intact.
+    for(NSMenuItem* parent in root.itemArray){
+        for(NSMenuItem* item in parent.submenu.itemArray){
+            bool ours=item.tag==media::sortArtworkId;
+            for(auto& c:media::extras)ours|=item.tag==c.command;
+            if(ours){
+                item.target=self;item.action=@selector(columnAction:);
+            }
+        }
+    }
+}
 - (BOOL)isFlipped {return YES;}
 - (NSView*)hitTest:(NSPoint)p {return nil;}
 - (BOOL)isOpaque {return NO;}
@@ -14,6 +34,25 @@
         bool selected=d.selected && d.selected->begin==block.span.begin;
         [[NSColor.controlAccentColor colorWithAlphaComponent:selected?.46:.22] setFill];
         NSRectFillUsingOperation(NSMakeRect(block.left,1,block.right-block.left,d.height-1),NSCompositingOperationSourceOver);
+    }
+    for(auto& item:d.pictures) {
+        auto& image=*item.image;
+        auto r=covers::fitCell(item.rect,image.w,image.h);
+        auto dest=NSMakeRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
+        if(!NSIntersectsRect(dirty,dest))continue;
+        auto data=CGDataProviderCreateWithData(nullptr,image.pixels.data(),image.pixels.size()*4,nullptr);
+        auto space=CGColorSpaceCreateDeviceRGB();
+        auto cg=CGImageCreate(image.w,image.h,8,32,image.w*4,space,
+            kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst,data,nullptr,true,kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);CGDataProviderRelease(data);
+        if(!cg)continue;
+        auto ctx=NSGraphicsContext.currentContext.CGContext;
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx,r.left,r.bottom);
+        CGContextScaleCTM(ctx,1,-1);
+        CGContextDrawImage(ctx,CGRectMake(0,0,dest.size.width,dest.size.height),cg);
+        CGContextRestoreGState(ctx);
+        CGImageRelease(cg);
     }
     auto ink=[](int c){
         [[NSColor colorWithSRGBRed:GetRValue(c)/255. green:GetGValue(c)/255. blue:GetBValue(c)/255. alpha:1.] setFill];
@@ -51,6 +90,8 @@ RequiemWaveView* overlay(HWND h,bool preview) {
 }
 void installViews(HWND list,HWND wave){
     tableLayer=overlay(list,false);
+    [NSNotificationCenter.defaultCenter addObserver:tableLayer selector:@selector(menuTracking:)
+        name:NSMenuDidBeginTrackingNotification object:nil];
     previewLayer=overlay(wave,true);
     monitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged
         handler:^NSEvent*(NSEvent* event) {
@@ -68,6 +109,7 @@ void installViews(HWND list,HWND wave){
         }];
 }
 void removeViews(){
+    if(tableLayer)[NSNotificationCenter.defaultCenter removeObserver:tableLayer];
     if(monitor)[NSEvent removeMonitor:monitor];
     monitor=nil;held=false;
     [tableLayer removeFromSuperview];[tableLayer release];tableLayer=nil;

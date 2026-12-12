@@ -4,7 +4,8 @@
 #include "reaper_plugin.h"
 #include "audition.hpp"
 #include "peaks.hpp"
-#include "options.hpp"
+#include "columns.hpp"
+#include "artwork.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
 #include "rows.hpp"
@@ -26,8 +27,6 @@ constexpr int padding = 3;
 constexpr wchar_t extensionTitle[] = L"Requiem";
 
 constexpr char settingsSection[] = "Requiem";
-constexpr wchar_t columnTitle[] = L"Waveform";
-constexpr wchar_t showColumnTitle[] = L"Show Waveform Column";
 constexpr wchar_t skipSilenceTitle[] = L"Skip Silence During Preview";
 constexpr wchar_t dragSegmentsTitle[] = L"Drag Audio Segments";
 using namespace media;
@@ -44,11 +43,10 @@ int (*getThemeColor)(const char*,int){};
 std::wstring resourcePath;
 HWND explorer{}, list{};
 HMENU explorerMenuBar{}, waveformMenu{};
-int waveColumn = -1;
-int lastOrder=-1;
+int& waveColumn=waveform.index;
 DWORD addedListStyles{};
-char columnTag;
-bool changing{}, dirty = true, refreshPending{}, disabled{}, auditionReady{}, columnHidden{}, skipSilence=true;
+
+bool changing{}, dirty = true, refreshPending{}, disabled{}, auditionReady{}, skipSilence=true;
 bool peaksNeedRows{};
 bool cursorTimerRunning{};
 bool dragSegments{}, segmentDropReady{};
@@ -75,7 +73,7 @@ struct PlayedClick { HWND window{}; int row=-1; std::wstring path; ULONGLONG whe
 PlayedClick lastPlayedClick;
 struct ExplorerPopup {
     HHOOK filter{};
-    HMENU checkboxMenu{};
+    HMENU checkboxMenu{},sortMenu{};
     UINT selectedCommand{};
 } explorerPopup;
 
@@ -100,9 +98,10 @@ bool details(HWND h) {
     return h && windowClass(h,WC_LISTVIEWW) && ListView_GetView(h)==LV_VIEW_DETAILS
         && IsWindowVisible(h) && IsWindowVisible(ListView_GetHeader(h));
 }
-bool tagged(int index) {
+std::wstring label(const ExtraColumn& c){return std::wstring(c.name,c.name+strlen(c.name));}
+bool tagged(const ExtraColumn& c,int index) {
     HDITEMW item{}; item.mask=HDI_LPARAM;
-    return index>=0 && Header_GetItem(header(),index,&item) && item.lParam==reinterpret_cast<LPARAM>(&columnTag);
+    return index>=0 && Header_GetItem(header(),index,&item) && item.lParam==reinterpret_cast<LPARAM>(&c);
 }
 bool cell(int row, RECT& rect) {
     if (waveColumn<0 || row<0 || !ListView_GetSubItemRect(list,row,waveColumn,LVIR_BOUNDS,&rect)) return false;
@@ -154,86 +153,76 @@ void forgetRows() {
     dirty=true;
     visible.clear();
 }
-int currentOrder() {
-    HDITEMW item{}; item.mask=HDI_ORDER;
-    return waveColumn>=0 && Header_GetItem(header(),waveColumn,&item) ? item.iOrder : -1;
-}
+
 void rememberOrder() {
-    if(waveColumn<0 || !tagged(waveColumn) || !setSetting) return;
-    int position=currentOrder();
-    if(position<0 || position==lastOrder) return;
-    lastOrder=position;
-    auto value=std::to_string(position);
-    setSetting(settingsSection,"DisplayOrder",value.c_str(),true);
-}
-void removeColumn() {
-    if (changing) return;
-    changing=true;
-    if(cursorTimerRunning) {
-        KillTimer(list,cursorTimerId);
-        cursorTimerRunning=false;
-    }
-    playing.reset();
-    if (list && waveColumn>=0) {
-        audition::cancelSeek();
-        if (!tagged(waveColumn)) {
-            waveColumn=-1;
-            for (int i=0,n=Header_GetItemCount(header());i<n;++i)
-                if (tagged(i)) { waveColumn=i; break; }
+    if(!setSetting || !list)return;
+    for(auto& c:extras)if(tagged(c,c.index)) {
+        HDITEMW item{};item.mask=HDI_ORDER;
+        if(Header_GetItem(header(),c.index,&item) && item.iOrder>=0 && item.iOrder!=c.lastPosition) {
+            c.position=c.lastPosition=item.iOrder;
+            setSetting(settingsSection,c.orderKey,std::to_string(c.position).c_str(),true);
         }
-        if (waveColumn>=0) { rememberOrder(); ListView_DeleteColumn(list,waveColumn); }
     }
-    if(list && addedListStyles)
-        ListView_SetExtendedListViewStyleEx(list,addedListStyles,0);
+}
+void removeColumns() {
+    if(changing)return;
+    changing=true;
+    if(cursorTimerRunning){KillTimer(list,cursorTimerId);cursorTimerRunning=false;}
+    playing.reset();
+    if(list && IsWindow(list) && anyColumn()){
+        audition::cancelSeek();
+        rememberOrder();
+        // A native rebuild can move the subitems. Only delete tagged headers.
+        for(int i=Header_GetItemCount(header())-1;i>=0;--i)
+            for(auto& c:extras)if(tagged(c,i)){ListView_DeleteColumn(list,i);break;}
+    }
+    for(auto& c:extras)c.index=c.lastPosition=-1;
+    if(list && addedListStyles)ListView_SetExtendedListViewStyleEx(list,addedListStyles,0);
     addedListStyles=0;
-    waveColumn=lastOrder=-1;
-    clearPress();
-    lastPlayedClick={};
-    forgetRows();
-    peaks.setVisible({});
+    clearPress();lastPlayedClick={};forgetRows();
+    peaks.setVisible({});covers::visible({});
     changing=false;
 }
-bool addColumn() {
-    const int count=Header_GetItemCount(header());
-    if (count<1 || count>512) return false;
+bool addColumns() {
+    int count=Header_GetItemCount(header());
+    if(count<1 || count>512)return false;
     std::vector<int> order(count);
-    if (!ListView_GetColumnOrderArray(list,count,order.data())) return false;
-    int position=0;
-    if(getSetting) {
-        const char* previous=getSetting(settingsSection,"DisplayOrder");
-        if(previous && *previous) position=std::clamp(atoi(previous),0,count);
-    }
-    order.insert(order.begin()+position,count);
-    LVCOLUMNW col{}; col.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;
-    int dip=144;
-    if(getSetting) {
-        const char* stored=getSetting(settingsSection,"WidthDIP");
-        int value=stored?atoi(stored):0;
-        if(value>=16 && value<=1600) dip=value;
-    }
-    col.pszText=const_cast<wchar_t*>(columnTitle); col.cx=MulDiv(dip,GetDpiForWindow(list),96); col.iSubItem=count;
+    if(!ListView_GetColumnOrderArray(list,count,order.data()))return false;
     changing=true;
-    const int index=ListView_InsertColumn(list,count,&col);
-    HDITEMW marker{}; marker.mask=HDI_LPARAM; marker.lParam=reinterpret_cast<LPARAM>(&columnTag);
-    const bool ok=index==count && Header_SetItem(header(),index,&marker)
-        && ListView_SetColumnOrderArray(list,count+1,order.data()) && Header_OrderToIndex(header(),position)==index;
-    if (!ok && index>=0) ListView_DeleteColumn(list,index);
-    waveColumn=ok ? index : -1;
-    lastOrder=ok ? position : -1;
-    if(ok) {
+    bool ok=true;
+    for(auto* c:insertionOrder())if(!c->hidden) {
+        auto title=label(*c);
+        LVCOLUMNW col{};col.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;
+        col.pszText=title.data();col.cx=MulDiv(c->width,GetDpiForWindow(list),96);col.iSubItem=count;
+        int index=ListView_InsertColumn(list,count,&col);
+        HDITEMW marker{};marker.mask=HDI_LPARAM;marker.lParam=reinterpret_cast<LPARAM>(c);
+        if(index!=count || !Header_SetItem(header(),index,&marker)) {
+            if(index>=0)ListView_DeleteColumn(list,index);
+            ok=false;break;
+        }
+        c->index=index;
+        order.insert(order.begin()+std::min(c->position,count),index);
+        ++count;
+    }
+    if(ok && anyColumn())ok=ListView_SetColumnOrderArray(list,count,order.data())!=FALSE;
+    if(ok && anyColumn()){
+        for(auto& c:extras)if(c.index>=0)
+            c.lastPosition=int(std::find(order.begin(),order.end(),c.index)-order.begin());
         constexpr DWORD styles=LVS_EX_HEADERDRAGDROP|LVS_EX_DOUBLEBUFFER;
         addedListStyles=styles&~ListView_GetExtendedListViewStyle(list);
-        if(addedListStyles) ListView_SetExtendedListViewStyleEx(list,addedListStyles,addedListStyles);
+        if(addedListStyles)ListView_SetExtendedListViewStyleEx(list,addedListStyles,addedListStyles);
     }
-    changing=false; dirty=true;
-    return ok;
+    changing=false;dirty=true;
+    if(!ok)removeColumns();
+    return ok && anyColumn();
 }
-void toggleColumn();
+void toggleColumn(ExtraColumn&);
+
 bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<std::size(minima); }
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
-           id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
+           id==toggleArtworkId || id==sortArtworkId || id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -276,7 +265,7 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
 }
 void updateMinimumMenu(HMENU menu) {
     // Waveform | silence + its duration | segments + their options
-    durationMenu(menu,skipSilence,3,firstGapId,L"Minimum Silence to Skip");
+    durationMenu(menu,skipSilence,UINT(extras.size()+2),firstGapId,L"Minimum Silence to Skip");
     durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip Segments Shorter Than");
     if(GetMenuState(menu,toggleFromStartId,MF_BYCOMMAND)==UINT(-1))
         AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from Segment Start on Click");
@@ -284,7 +273,7 @@ void updateMinimumMenu(HMENU menu) {
     CheckMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|(fromStart?MF_CHECKED:MF_UNCHECKED));
 }
 void updateRequiemChecks(HMENU menu) {
-    CheckMenuItem(menu,toggleWaveformId,MF_BYCOMMAND|(columnHidden?MF_UNCHECKED:MF_CHECKED));
+    for(auto& c:extras)CheckMenuItem(menu,c.command,MF_BYCOMMAND|(c.hidden?MF_UNCHECKED:MF_CHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -293,8 +282,9 @@ void updateRequiemChecks(HMENU menu) {
     }
 }
 bool appendRequiemItems(HMENU menu) {
-    const bool ok=AppendMenuW(menu,MF_STRING|(columnHidden?MF_UNCHECKED:MF_CHECKED),toggleWaveformId,showColumnTitle) &&
-        AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
+    for(auto& c:extras)if(!AppendMenuW(menu,MF_STRING|(c.hidden?MF_UNCHECKED:MF_CHECKED),c.command,
+        (L"Show "+label(c)+L" Column").c_str()))return false;
+    const bool ok=AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(skipSilence?MF_CHECKED:MF_UNCHECKED),toggleSilenceId,skipSilenceTitle) &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(dragSegments?MF_CHECKED:MF_UNCHECKED)|
@@ -353,22 +343,39 @@ void clearExplorerPopup() {
     if(explorerPopup.filter) UnhookWindowsHookEx(explorerPopup.filter);
     explorerPopup={};
 }
+bool hasImageColumn(){
+    return list && Header_GetItemCount(header())>imageSubitem && !extensionAt(imageSubitem);
+}
+bool addSortItem(HMENU menu) {
+    if(!menu || !hasImageColumn())return false;
+    for(int i=0;i<GetMenuItemCount(menu);++i)if(GetMenuItemID(menu,i)==nativeSortImage) {
+        auto state=GetMenuState(menu,i,MF_BYPOSITION)&(MF_CHECKED|MF_GRAYED);
+        if(GetMenuState(menu,sortArtworkId,MF_BYCOMMAND)==UINT(-1))
+            InsertMenuW(menu,i+1,MF_BYPOSITION|MF_STRING|state,sortArtworkId,L"Artwork");
+        else CheckMenuItem(menu,sortArtworkId,MF_BYCOMMAND|(state&MF_CHECKED));
+        return true;
+    }
+    return false;
+}
 void addPopupWaveformMenu(HMENU menu) {
-    // These are REAPER's command IDs for showing/hiding File Name and File Size.
-    // The sort submenu has different IDs, and labels can be localized.
-    for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
+    for(int i=0;i<GetMenuItemCount(menu);++i) {
         HMENU sub=GetSubMenu(menu,i);
-        if(sub && GetMenuState(sub,toggleWaveformId,MF_BYCOMMAND)!=UINT(-1)) {
-            updateRequiemChecks(sub);
-            explorerPopup.checkboxMenu=sub;
-            return;
+        if(addSortItem(sub))explorerPopup.sortMenu=sub;
+        if(!sub || GetMenuState(sub,10010000,MF_BYCOMMAND)==UINT(-1) ||
+                   GetMenuState(sub,10010001,MF_BYCOMMAND)==UINT(-1))continue;
+        for(size_t j=0;j<extras.size();++j) {
+            auto& c=extras[j];
+            if(GetMenuState(sub,c.command,MF_BYCOMMAND)==UINT(-1))
+                InsertMenuW(sub,UINT(j),MF_BYPOSITION|MF_STRING,c.command,label(c).c_str());
         }
-        if(sub && GetMenuState(sub,10010000,MF_BYCOMMAND)!=UINT(-1)
-               && GetMenuState(sub,10010001,MF_BYCOMMAND)!=UINT(-1)) {
-            if(InsertMenuW(sub,0,MF_BYPOSITION|MF_STRING|(columnHidden?MF_UNCHECKED:MF_CHECKED),
-                toggleWaveformId,columnTitle)) explorerPopup.checkboxMenu=sub;
-            return;
-        }
+        updateRequiemChecks(sub);
+        explorerPopup.checkboxMenu=sub;
+    }
+    if(explorerPopup.checkboxMenu){
+        // The host offers "Move column" even for unknown subitems and uses
+        // a null label for them. Never dispatch that native command for ours.
+        for(auto& c:extras)if(c.index>=0)DeleteMenu(menu,10040000+c.index,MF_BYCOMMAND);
+        return;
     }
     // The Explorer's general popup exposes Show and Options as siblings.
     // Insert beside Options, outside its native submenu.
@@ -394,7 +401,7 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         const auto& msg=*reinterpret_cast<const MSG*>(l);
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
-            for(auto menu:{minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.checkboxMenu}) {
+            for(auto menu:{minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
                 int item=MenuItemFromPoint(nullptr,menu,msg.pt);
                 if(item>=0) {command=GetMenuItemID(menu,item);break;}
@@ -422,7 +429,7 @@ bool bindRows(bool refresh=false) {
     bool changed=dirty;
     for(int i=first;i<last;++i) {
         RECT r{};
-        if (!cell(i,r) || r.top>=bounds.bottom || r.right<=bounds.left || r.left>=bounds.right) break;
+        if(!ListView_GetItemRect(list,i,&r,LVIR_BOUNDS) || r.top>=bounds.bottom)break;
         std::wstring path=resolver.path(i);
         auto* previous=display(i);
         if (!previous || previous->path!=path) changed=true;
@@ -435,9 +442,10 @@ bool bindRows(bool refresh=false) {
     peaksNeedRows|=changed;
     return changed;
 }
-void invalidateColumn() {
+void invalidateColumn(int index) {
+    if(index<0)return;
     RECT col{},bounds{};
-    if(Header_GetItemRect(header(),waveColumn,&col) && GetClientRect(list,&bounds)) {
+    if(Header_GetItemRect(header(),index,&col) && GetClientRect(list,&bounds)) {
         MapWindowPoints(header(),list,reinterpret_cast<POINT*>(&col),2);
         col.top=0; col.bottom=bounds.bottom;
         InvalidateRect(list,&col,FALSE);
@@ -538,6 +546,13 @@ void draw(HDC dc,int row,const RECT& r,COLORREF text) {
     }
     RestoreDC(dc,saved);
 }
+void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
+    RECT r{},overlap{};
+    if(cell(row,r) && (!clip || IntersectRect(&overlap,clip,&r)))draw(dc,row,r,fg);
+    if(artwork.index<0 || !ListView_GetSubItemRect(list,row,artwork.index,LVIR_BOUNDS,&r) ||
+       (clip && !IntersectRect(&overlap,clip,&r)))return;
+    if(auto item=display(row))if(auto pic=covers::find(item->path))covers::paint(dc,*pic,r);
+}
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     if(m==WM_DESTROY) sizes::detach();
     if(m==WM_COMMAND && w==sizesId && !l) {
@@ -545,7 +560,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         dirty=true;
         return 0;
     }
-    if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) removeColumn();
+    if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) removeColumns();
     if(m==WM_INITMENUPOPUP && w) {
         const auto opening=reinterpret_cast<HMENU>(w);
         for(auto root:{waveformMenu,explorerPopup.checkboxMenu}) {
@@ -556,10 +571,14 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             if(opening==minimumMenu(root)) {checkDuration(opening,firstMinimumId);return 0;}
             if(opening==gapMenu(root)) {checkDuration(opening,firstGapId);return 0;}
         }
+        auto result=DefSubclassProc(h,m,w,l);
+        addSortItem(opening);
+        for(int i=0;i<GetMenuItemCount(opening);++i)addSortItem(GetSubMenu(opening,i));
+        return result;
     }
-    if(m==WM_COMMAND && w==toggleWaveformId && !l) {
-        toggleColumn();
-        return 0;
+    if(m==WM_COMMAND && !l) {
+        for(auto& c:extras)if(w==c.command){toggleColumn(c);return 0;}
+        if(w==sortArtworkId){resolver.sortByArtwork();return 0;}
     }
     if(m==WM_COMMAND && w==toggleSilenceId && !l) {
         skipSilence=!skipSilence;
@@ -614,7 +633,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         if(!l && HIWORD(w)==0xffff) clearExplorerPopup();
         else {
             const auto menu=reinterpret_cast<HMENU>(l);
-            const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==minimumMenu(explorerPopup.checkboxMenu)
+            const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu || menu==minimumMenu(explorerPopup.checkboxMenu)
                 || menu==gapMenu(explorerPopup.checkboxMenu));
             explorerPopup.selectedCommand=ours && !(HIWORD(w)&MF_POPUP) && isRequiemCommand(LOWORD(w)) ? LOWORD(w) : 0;
         }
@@ -625,12 +644,16 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         // until a list mutation or refresh tells us which rows actually changed.
         refreshPending=true;
     }
-    if (m==WM_NOTIFY && l && (waveColumn>=0 || sizes::paintFont()) && !changing) {
+    if(m==WM_NOTIFY && l && resolver.readingMetadata()){
+        auto hdr=reinterpret_cast<NMHDR*>(l);
+        if(hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED))return 0;
+    }
+    if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont()) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==list) {
-            if(waveColumn>=0 && (hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA)) {
+            if(anyColumn() && (hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA)) {
                 auto* info=reinterpret_cast<NMLVDISPINFOW*>(l);
-                if(info->item.iSubItem==waveColumn) {
+                if(extensionAt(info->item.iSubItem)) {
                     if((info->item.mask&LVIF_TEXT) && info->item.pszText && info->item.cchTextMax>0) {
                         if(hdr->code==LVN_GETDISPINFOW) info->item.pszText[0]=0;
                         else reinterpret_cast<char*>(info->item.pszText)[0]=0;
@@ -638,7 +661,14 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
                     return 0;
                 }
             }
-            if (waveColumn>=0 && hdr->code==LVN_COLUMNCLICK && reinterpret_cast<NMLISTVIEW*>(l)->iSubItem==waveColumn) return 0;
+            if(hdr->code==LVN_COLUMNCLICK) {
+                auto item=reinterpret_cast<NMLISTVIEW*>(l);
+                if(auto c=extensionAt(item->iSubItem)){
+                    if(c==&artwork)resolver.sortByArtwork();
+                    return 0;
+                }
+                forgetRows();
+            }
             if (hdr->code==NM_CUSTOMDRAW) {
                 auto* cd=reinterpret_cast<NMLVCUSTOMDRAW*>(l);
                 const auto stage=cd->nmcd.dwDrawStage;
@@ -650,32 +680,28 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
                 if(stage==CDDS_PREPAINT) {
                     // The list can paint newly exposed rows before the host
                     // timer runs. Bind them here and rasterize from RAM in draw().
-                    if(waveColumn>=0)bindRows();
-                    return answer|(waveColumn>=0?CDRF_NOTIFYPOSTPAINT:0)|(sizes::paintFont()?CDRF_NOTIFYITEMDRAW:0);
+                    if(anyColumn())bindRows();
+                    return answer|(anyColumn()?CDRF_NOTIFYPOSTPAINT:0)|(sizes::paintFont()?CDRF_NOTIFYITEMDRAW:0);
                 }
-                if(stage==CDDS_POSTPAINT && waveColumn>=0) {
+                if(stage==CDDS_POSTPAINT && anyColumn()) {
                     auto fg=listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT);
                     if(!(GetWindowLongPtrW(list,GWL_STYLE)&LVS_OWNERDRAWFIXED)) {
                         RECT clip{}; GetClipBox(cd->nmcd.hdc,&clip);
                         int first=ListView_GetTopIndex(list), count=ListView_GetItemCount(list);
                         int end=std::min(count,first+std::clamp(ListView_GetCountPerPage(list)+2,1,512));
-                        for(int i=first;i<end;++i) {
-                            RECT r{},overlap{};
-                            if(cell(i,r) && IntersectRect(&overlap,&clip,&r)) draw(cd->nmcd.hdc,i,r,fg);
-                        }
+                        for(int i=first;i<end;++i)drawRow(cd->nmcd.hdc,i,fg,&clip);
                     }
                 }
                 return answer;
             }
         }
     }
-    if(m==WM_DRAWITEM && l && waveColumn>=0 && !changing) {
+    if(m==WM_DRAWITEM && l && anyColumn() && !changing) {
         auto* di=reinterpret_cast<DRAWITEMSTRUCT*>(l);
         if(di->hwndItem==list && di->itemID!=static_cast<UINT>(-1)) {
             auto result=DefSubclassProc(h,m,w,l);
             bindRows();
-            RECT r{};
-            if(cell(di->itemID,r)) draw(di->hDC,di->itemID,r,
+            drawRow(di->hDC,di->itemID,
                 listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT));
             return result;
         }
@@ -696,15 +722,16 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
         return result;
     }
     if(!changing) {
-        if(m==WM_NOTIFY && l && setSetting && waveColumn>=0) {
+        if(m==WM_NOTIFY && l && setSetting && anyColumn()) {
             auto* n=reinterpret_cast<NMHEADERW*>(l);
-            if(n->hdr.hwndFrom==header() && n->iItem==waveColumn &&
+            if(n->hdr.hwndFrom==header() && extensionAt(n->iItem) &&
                 (n->hdr.code==HDN_ENDTRACKW || n->hdr.code==HDN_ENDTRACKA) && n->pitem && (n->pitem->mask&HDI_WIDTH)) {
                 auto width=std::to_string(std::clamp(MulDiv(n->pitem->cxy,96,GetDpiForWindow(h)),16,1600));
-                setSetting(settingsSection,"WidthDIP",width.c_str(),true);
+                auto c=extensionAt(n->iItem);c->width=atoi(width.c_str());
+                setSetting(settingsSection,c->widthKey,width.c_str(),true);
             }
         }
-        if(m==WM_DESTROY || m==LVM_SETVIEW || (m==WM_SHOWWINDOW && !w)) removeColumn();
+        if(m==WM_DESTROY || m==LVM_SETVIEW || (m==WM_SHOWWINDOW && !w)) removeColumns();
         if(m==LVM_SETITEMCOUNT || m==LVM_SORTITEMS || m==LVM_SORTITEMSEX || m==LVM_DELETEALLITEMS
            || m==LVM_DELETEITEM || m==LVM_INSERTITEMW || m==LVM_INSERTITEMA || m==LVM_SETITEMTEXTW
            || m==LVM_SETITEMTEXTA) forgetRows();
@@ -775,7 +802,7 @@ void detach() {
     preview_segments::update(nullptr,false);
     clearExplorerPopup();
     removeWaveformMenu();
-    removeColumn();
+    removeColumns();
     if(list && IsWindow(list)) RemoveWindowSubclass(list,listProc,hookId);
     if(explorer && IsWindow(explorer)) RemoveWindowSubclass(explorer,parentProc,hookId);
     explorer=list=nullptr;
@@ -798,44 +825,50 @@ void service() {
     if(!list) return;
     attachWaveformMenu();
     preview_segments::update(explorer,dragSegments);
-    if(columnHidden || !details(list)) {
-        if(waveColumn>=0) removeColumn();
+    if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
+        if(anyColumn())removeColumns();
         if(auditionReady && skipSilence) audition::cursor(explorer);
         return;
     }
-    if(waveColumn>=0 && !tagged(waveColumn)) removeColumn();
-    if(waveColumn<0 && !addColumn()) {
+    if(anyColumn())for(auto& c:extras)if(!c.hidden && !tagged(c,c.index)){removeColumns();break;}
+    if(!anyColumn() && !addColumns()) {
         if(auditionReady && skipSilence) audition::cursor(explorer);
         return;
     }
     if(dirty || refreshPending || now-lastRows>=200) {
         refreshPending=false;
         rememberOrder();
-        if(bindRows(true)) invalidateColumn();
+        if(bindRows(true))for(auto& c:extras)invalidateColumn(c.index);
         lastRows=now;
     }
     if(peaksNeedRows) {
         std::vector<std::wstring> paths;
         for(const auto& row:visible) if(!row.path.empty()) paths.push_back(row.path);
         peaksNeedRows=false;
-        peaks.setVisible(paths);
+        if(waveColumn>=0)peaks.setVisible(paths);
+        if(artwork.index>=0)covers::visible(paths);
     }
-    if(peaks.tick()) {
+    if(covers::changed())invalidateColumn(artwork.index);
+    if(waveColumn>=0 && peaks.tick()) {
         for(auto& row:visible) {
             RECT r{};
             if(cell(row.index,r) && prepareImage(row,r)) InvalidateRect(list,&r,FALSE);
         }
     }
-    if(auditionReady && !cursorTimerRunning) updateCursor();
+    if(auditionReady && !cursorTimerRunning) {
+        if(waveColumn>=0)updateCursor();
+        else if(skipSilence)audition::cursor(explorer);
+    }
 }
 void tick() {
     if(disabled) return;
     try { service(); } catch (...) { disabled=true; detach(); }
 }
-void toggleColumn() {
-    if(disabled || changing) return;
-    columnHidden=!columnHidden;
-    if(setSetting) setSetting(settingsSection,"Hidden",columnHidden?"1":"0",true);
+void toggleColumn(ExtraColumn& c) {
+    if(disabled || changing)return;
+    removeColumns();
+    c.hidden=!c.hidden;
+    if(setSetting)setSetting(settingsSection,c.visibilityKey,c.hidden?"1":"0",true);
     updateWaveformMenuCheck();
     tick();
 }
@@ -843,7 +876,7 @@ void toggleColumn() {
 
 void media::service(){tick();}
 void media::shutdown(){
-    detach(); resolver.shutdown(); peaks.shutdown();
+    detach(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
@@ -858,8 +891,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     setSetting=reinterpret_cast<decltype(setSetting)>(info->GetFunc("SetExtState"));
     sizes::init(getSetting,setSetting);
     getThemeColor=reinterpret_cast<decltype(getThemeColor)>(info->GetFunc("GetThemeColor"));
-    const char* hidden=getSetting?getSetting(settingsSection,"Hidden"):nullptr;
-    columnHidden=hidden && *hidden=='1';
+    loadColumns(getSetting);covers::init(info->GetFunc);
     const char* skip=getSetting?getSetting(settingsSection,"SkipSilence"):nullptr;
     skipSilence=!skip || *skip!='0';
     audition::setSkipSilence(skipSilence);

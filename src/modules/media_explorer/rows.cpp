@@ -1,4 +1,5 @@
 #include "rows.hpp"
+#include "columns.hpp"
 
 #include <algorithm>
 #include <array>
@@ -165,6 +166,7 @@ struct RowResolver::Impl {
     HWND explorer{},list{};
     RowResolver::ToggleState toggle{};
     std::wstring resource,location,query;
+    bool reading{};
     int recursive{-1},leading{-1};
     std::atomic<std::uint64_t> revision{0};
     std::mutex mutex;
@@ -245,6 +247,47 @@ bool RowResolver::refresh() {
     {std::lock_guard lock(x.mutex);
      if (x.consumed!=x.published) {x.consumed=x.published;x.active=x.ready;changed=true;}}
     return changed;
+}
+bool RowResolver::readingMetadata() const {return impl_ && impl_->reading;}
+void RowResolver::sortByArtwork(){
+    if(!impl_ || readingMetadata())return;
+    auto& x=*impl_;
+    const auto list=x.list,explorer=x.explorer;
+    if(!list || Header_GetItemCount(ListView_GetHeader(list))<=media::imageSubitem ||
+       media::extensionAt(media::imageSubitem))return;
+    refresh();
+    // Folder views can have no cached metadata at all. Ask REAPER to read
+    // only unscanned media on explicit sort, never on scroll or in a database.
+    if(absolute(std::wstring_view(x.location))) {
+        constexpr int lengthColumn=19,readMetadata=42076;
+        int n=ListView_GetItemCount(list);
+        std::vector<int> select,deselect;
+        bool missing=false;
+        for(int row=0;row<n;++row){
+            bool needs=cell(list,row,lengthColumn).empty() && cell(list,row,media::imageSubitem).empty()
+                       && !path(row).empty();
+            missing|=needs;
+            bool selected=(ListView_GetItemState(list,row,LVIS_SELECTED)&LVIS_SELECTED)!=0;
+            if(needs!=selected)(needs?select:deselect).push_back(row);
+        }
+        if(missing){
+            x.reading=true;
+            auto mark=[&](const std::vector<int>& items,bool on){
+                for(int row:items)ListView_SetItemState(list,row,on?LVIS_SELECTED:0,LVIS_SELECTED);
+            };
+            mark(deselect,false);mark(select,true);
+            SendMessage(explorer,WM_COMMAND,readMetadata,0);
+            if(x.list==list && IsWindow(list) && ListView_GetItemCount(list)==n){
+                mark(select,false);mark(deselect,true);
+            }
+            x.reading=false;
+        }
+    }
+    if(x.list!=list || !IsWindow(list))return;
+    NMLISTVIEW click{};
+    click.hdr.hwndFrom=list;click.hdr.idFrom=1001;click.hdr.code=LVN_COLUMNCLICK;
+    click.iItem=-1;click.iSubItem=media::imageSubitem;
+    SendMessage(explorer,WM_NOTIFY,click.hdr.idFrom,LPARAM(&click));
 }
 std::wstring RowResolver::path(int row) const {
     if (!impl_) return {};

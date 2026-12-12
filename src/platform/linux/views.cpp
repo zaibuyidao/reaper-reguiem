@@ -1,12 +1,64 @@
 #include "views.hpp"
+#include "columns.hpp"
+#include <cstring>
 namespace media {
 namespace {
 HWND list{},wave{};
 WNDPROC base{};
 bool held{};
+// REAPER tracks its header menu with TPM_NONOTIFY. SWELL attaches the
+// HMENU to its popup window before it creates the nested menu windows.
+HMENU headerMenu{};
+int selectedCommand{};
+WNDPROC submenuBase{};
+int menuRow(HWND h,HMENU menu,int y){
+    int pad=std::max(1,(4*SWELL_GetScaling256()+128)/256);
+    RECT r{};
+    auto dc=GetDC(h);
+    int height=DrawText(dc,"M",1,&r,DT_CALCRECT|DT_SINGLELINE)+pad;
+    ReleaseDC(h,dc);
+    y-=pad;
+    for(int i=std::max(0,int(GetWindowLong(h,0)));i<GetMenuItemCount(menu);++i){
+        MENUITEMINFO info{};info.cbSize=sizeof(info);info.fMask=MIIM_TYPE;
+        if(!GetMenuItemInfo(menu,i,TRUE,&info))break;
+        y-=(info.fType&MFT_SEPARATOR)?2*pad:height;
+        if(y<0)return i;
+    }
+    return -1;
+}
+LRESULT submenu(HWND h,UINT msg,WPARAM w,LPARAM l){
+    // SWELL reports keyboard activation as a row and pointer activation
+    // as a client y coordinate. Let SWELL dismiss the menu in both cases.
+    if(msg==WM_USER+100 && (w==1 || w==2)){
+        auto menu=(HMENU)GetWindowLong(h,GWL_USERDATA);
+        int index=w==1?int(l):menuRow(h,menu,int(l));
+        int id=index<0?0:GetMenuItemID(menu,index);
+        if(id==sortArtworkId)selectedCommand=id;
+        for(auto& c:extras)if(int(c.command)==id)selectedCommand=id;
+    }
+    return submenuBase(h,msg,w,l);
+}
+void inspectHeader(HWND,UINT,UINT_PTR,DWORD){
+    EnumWindows([](HWND h,LPARAM)->BOOL{
+        char type[48]{};
+        GetClassName(h,type,sizeof(type));
+        if(strcmp(type,"__SWELL_MENU"))return TRUE;
+        auto menu=(HMENU)GetWindowLong(h,GWL_USERDATA);
+        if(!headerMenu && extendHeaderMenu(menu))headerMenu=menu;
+        if(!headerMenu || headerMenu==menu)return TRUE;
+        for(int i=0;i<GetMenuItemCount(headerMenu);++i)if(GetSubMenu(headerMenu,i)==menu){
+            auto proc=(WNDPROC)GetWindowLong(h,GWL_WNDPROC);
+            if(proc && proc!=submenu && (!submenuBase || submenuBase==proc)){
+                submenuBase=proc;
+                SetWindowLong(h,GWL_WNDPROC,LONG_PTR(submenu));
+            }
+        }
+        return TRUE;
+    },0);
+}
 void draw(HWND h,bool preview) {
     auto d=drawing(preview);
-    if(d.blocks.empty() && d.cells.empty())return;
+    if(d.blocks.empty() && d.cells.empty() && d.pictures.empty())return;
     PAINTSTRUCT ps{};
     auto dc=BeginPaint(h,&ps);
     if(!dc)return;
@@ -18,6 +70,11 @@ void draw(HWND h,bool preview) {
         FillRect(dc,&rect,brush);DeleteObject(brush);
     }
     int header=preview?0:SWELL_GetListViewHeaderHeight(h);
+    for(auto& item:d.pictures) {
+        auto r=item.rect;
+        if(r.bottom>header && r.top<bounds.bottom && r.right>0 && r.left<bounds.right)
+            covers::paint(dc,*item.image,r,header);
+    }
     for(auto& cell:d.cells) {
         auto r=cell.rect;
         if(!cell.data || r.bottom<=header || r.top>=bounds.bottom || r.right<=0)continue;
@@ -40,6 +97,15 @@ void draw(HWND h,bool preview) {
 }
 LRESULT table(HWND h,UINT msg,WPARAM w,LPARAM l){
     auto next=base;
+    if(msg==WM_CONTEXTMENU){
+        selectedCommand=0;headerMenu=nullptr;submenuBase=nullptr;
+        auto timer=SetTimer(nullptr,0,15,inspectHeader);
+        auto result=next(h,msg,w,l);
+        if(timer)KillTimer(nullptr,timer);
+        headerMenu=nullptr;
+        if(selectedCommand && list==h)SendMessage(GetParent(h),WM_COMMAND,selectedCommand,0);
+        return result;
+    }
     if(msg==WM_LBUTTONUP && held){held=false;return 0;}
     if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK){
         held=clickRow(GET_X_LPARAM(l),GET_Y_LPARAM(l),msg==WM_LBUTTONDBLCLK);

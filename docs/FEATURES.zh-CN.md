@@ -1,0 +1,61 @@
+# Requiem 功能介绍
+
+[English](FEATURES.md) · 简体中文 · [返回项目主页](../README.zh-CN.md)
+
+## 打开 Requiem 菜单
+
+在 REAPER 中打开媒体资源管理器（Media Explorer），切换到详情视图。**Requiem** 菜单位于 **Options** 旁边。在 Windows 上也可按 **Alt + R** 打开菜单。
+
+在 macOS 上，先将媒体资源管理器解除停靠并激活窗口，菜单就会出现在屏幕顶部。调整设置后可以重新停靠。停靠时，Requiem 不会在 REAPER 主菜单或路径栏添加入口。
+
+## 文件列表
+
+### 列布局
+
+右键点击表头，打开 **Show/hide column**，即可分别显示或隐藏两个扩展列。也可以通过 **Requiem** 菜单切换。
+
+| 列名 | Requiem 菜单项 | 默认显示 | 默认位置 | 默认宽度 |
+| --- | --- | --- | --- | --- |
+| Waveform | Show Waveform Column | 是 | 第一列 | 144 px |
+| Artwork | Show Artwork Column | 否 | 第二列 | 48 px |
+
+在默认布局中，同时显示这两列时，REAPER 的原生列排在它们之后。拖动表头可调整列的位置，拖动表头边界可调整列宽。Requiem 会分别记住两个扩展列的显示状态、位置和宽度，重启后仍然生效。
+
+### Waveform 波形
+
+**Waveform** 显示整个音频文件的波形。点击波形上的某一点，可以从该位置开始试听。单击和双击行为遵循媒体资源管理器的播放设置。
+
+### Artwork 封面
+
+**Artwork** 显示音频文件内嵌的封面，无图时单元格留空。图片在行高和列宽范围内等比缩放，相邻行的图片之间至少保留 1 px 间隔。
+
+滚动时，Requiem 按需加载可见行的封面。回滚时会复用最近缓存的缩略图。Linux 需安装 GdkPixbuf 运行库才能解码图片。
+
+点击 **Artwork** 表头或选择 **Sort column → Artwork**，即可按 REAPER 的 **Image** 元数据排序。再次点击表头可反向排序。在文件夹中首次排序时，REAPER 可能需要一些时间补读缺失的元数据。
+
+## 试听与跳过静音
+
+**Skip Silence During Preview** 默认开启。试听时会跳过文件开头和声音之间的静音，即使隐藏 Waveform 列也能使用。
+
+**Minimum Silence to Skip** 默认为 **Any Detected Silence**，即跳过所有检测到的静音。调高最短时长可保留短暂停顿。当所有声道的幅度均不超过 −90 dBFS，且持续至少 5 ms 时，Requiem 会将这段音频识别为静音。
+
+## 音频片段
+
+开启 **Drag Audio Segments** 后，媒体资源管理器底部的预览区会高亮显示独立的声音片段。将高亮片段拖入编排视图，即可只插入该段音频。此功能默认关闭。
+
+- **Skip Segments Shorter Than** 默认为 **1 s**。短于设定时长的片段会被过滤，等于设定时长的片段仍会保留。
+- **Play from Segment Start on Click** 默认开启。点击片段会从段首试听，关闭后则从点击位置开始试听。
+
+静音和音频片段的时长设置互相独立。两者均可选择 100、200、300、400、500 ms，以及 1、2、3、4、5 s。关闭任一功能后，其相关选项会置灰并保留原设置。
+
+## 行高与文字大小
+
+打开 **Requiem → Row height and text size...**，即可分别调整以下三项设置。初始值均采用 REAPER 默认值，隐藏 Waveform 列后仍然生效。
+
+| 设置 | 范围 |
+| --- | --- |
+| File list row height（文件列表行高） | 16–64 px |
+| File list text size（文件列表文字大小） | 10–24 px |
+| Sidebar text size（侧栏文字大小） | 10–24 px |
+
+点击 **−**、**+** 或直接输入整数即可预览效果。行高会自动为文字留出足够空间。**Use Default** 仅恢复该项的 REAPER 默认值。点击 **OK** 保存更改，重启后仍然生效。点击 **Cancel** 放弃本次更改。

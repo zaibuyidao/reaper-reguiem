@@ -1,5 +1,6 @@
 #pragma once
 #include "module.hpp"
+#include "artwork.hpp"
 #include "segments.hpp"
 #include "peaks.hpp"
 #include <optional>
@@ -12,13 +13,16 @@ struct Cell {
     int color;
     int cursor;
 };
+struct PictureCell { RECT rect; covers::Picture image; };
 struct Drawing {
+    std::vector<PictureCell> pictures;
     std::vector<Cell> cells;
     std::vector<Block> blocks;
     int height{}, playColor{};
     std::optional<silence::Span> selected;
 };
 Drawing drawing(bool preview);
+bool extendHeaderMenu(HMENU root);
 bool clickRow(int x,int y,bool twice);
 void installViews(HWND list,HWND wave);
 void removeViews();

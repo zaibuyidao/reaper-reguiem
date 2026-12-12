@@ -18,6 +18,8 @@ public:
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
     std::wstring path(int row) const;
+    void sortByArtwork();
+    bool readingMetadata() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

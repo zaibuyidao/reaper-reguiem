@@ -1,5 +1,11 @@
 # Requiem 更新日志
 
+## 0.0.4
+
+- 新增 **Artwork** 封面列，默认隐藏，初始宽度为 48 px。可在表头右键菜单 **Show/hide column** 中勾选，或选择 **Requiem → Show Artwork Column**。内嵌封面等比缩放，相邻行的图片至少间隔 1 px，无图时留空。
+- 滚动时按需加载封面，回滚时复用最近的缩略图。点击 **Artwork** 表头或选择 **Sort column → Artwork**，即可按 REAPER 的 **Image** 元数据排序。
+- **Waveform** 默认排在第一列，**Artwork** 启用后默认排在第二列。两列均可独立调整位置和宽度，Requiem 会记住设置。
+
 ## 0.0.3
 
 - 在媒体资源管理器中打开 **Requiem → Row height and text size...**（行高与文字大小），可分别设置文件列表行高、文件列表文字大小和左侧栏文字大小。
