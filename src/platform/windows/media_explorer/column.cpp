@@ -5,6 +5,7 @@
 #include "audition.hpp"
 #include "peaks.hpp"
 #include "columns.hpp"
+#include "computer_tree.hpp"
 #include "artwork.hpp"
 #include "preview_artwork.hpp"
 #include "preview_path.hpp"
@@ -226,7 +227,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId ||
-           id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
+           id==toggleFromStartId || id==sizesId || id==computer_tree::command || isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -282,6 +283,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,previewArtworkId,MF_BYCOMMAND|(preview_artwork::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,previewPathId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,previewPathId,MF_BYCOMMAND|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,computer_tree::command,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,computer_tree::command,MF_BYCOMMAND|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -303,6 +306,8 @@ bool appendRequiemItems(HMENU menu) {
             (segmentDropReady?MF_ENABLED:MF_GRAYED),toggleSegmentsId,dragSegmentsTitle);
     if(ok) updateMinimumMenu(menu);
     return ok && AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
+        AppendMenuW(menu,MF_STRING|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED),
+                    computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
 }
 
@@ -567,6 +572,7 @@ void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
         covers::paint(dc,*pic,covers::fitCell(r,pic->w,pic->h));
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==WM_NOTIFY && l && computer_tree::notify(*reinterpret_cast<NMHDR*>(l)))return 0;
     if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
     if(m==WM_SIZE){
         auto result=DefSubclassProc(h,m,w,l);
@@ -580,6 +586,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return 0;
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
+        computer_tree::detach();
         preview_path::detach();
         preview_artwork::detach();
         removeColumns();
@@ -601,6 +608,13 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if(m==WM_COMMAND && !l) {
         for(auto& c:extras)if(w==c.command){toggleColumn(c);return 0;}
+        if(w==computer_tree::command){
+            computer_tree::enabled=!computer_tree::enabled;
+            if(setSetting)setSetting(settingsSection,computer_tree::key,computer_tree::enabled?"1":"0",true);
+            if(!computer_tree::enabled)computer_tree::detach();
+            updateWaveformMenuCheck();
+            return 0;
+        }
         if(w==previewArtworkId){
             preview_artwork::enabled=!preview_artwork::enabled;
             if(setSetting)setSetting(settingsSection,previewArtworkKey,preview_artwork::enabled?"1":"0",true);
@@ -835,6 +849,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
+    computer_tree::detach();
     sizes::detach();
     preview_path::detach();
     preview_artwork::detach();
@@ -863,6 +878,7 @@ void service() {
     }
     if(!list) return;
     attachWaveformMenu();
+    computer_tree::update(explorer);
     if(preview_path::enabled || preview_artwork::enabled){
         bool reversed=false;
         auto path=audition::previewSource(explorer,reversed);
@@ -921,7 +937,7 @@ void toggleColumn(ExtraColumn& c) {
 
 void media::service(){tick();}
 void media::shutdown(){
-    detach(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
+    detach(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
@@ -931,6 +947,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);
     preview_path::init(info->GetFunc);
+    computer_tree::init(info->GetFunc);
     segmentDropReady=auditionReady;
     toggleState=reinterpret_cast<requiem::RowResolver::ToggleState>(info->GetFunc("GetToggleCommandStateEx"));
     getSetting=reinterpret_cast<decltype(getSetting)>(info->GetFunc("GetExtState"));
@@ -942,6 +959,8 @@ bool media::initialize(reaper_plugin_info_t* info) {
     preview_artwork::enabled=showCover && *showCover=='1';
     const char* showPath=getSetting?getSetting(settingsSection,previewPathKey):nullptr;
     preview_path::enabled=!showPath || *showPath!='0';
+    const char* showDrives=getSetting?getSetting(settingsSection,computer_tree::key):nullptr;
+    computer_tree::enabled=!showDrives || *showDrives!='0';
     const char* skip=getSetting?getSetting(settingsSection,"SkipSilence"):nullptr;
     skipSilence=!skip || *skip!='0';
     audition::setSkipSilence(skipSilence);

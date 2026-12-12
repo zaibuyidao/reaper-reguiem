@@ -8,6 +8,14 @@ Open Media Explorer in REAPER and switch to the details view. Look for **Requiem
 
 On macOS, undock Media Explorer and give it focus to see the menu at the top of the screen. You can dock it again after changing settings. Requiem leaves REAPER’s main menu and the path bar unchanged when docked.
 
+## Sidebar
+
+### My Computer (Windows)
+
+**Requiem → Show drives under My Computer** is on by default. Click **My Computer** to expand the drive list without changing the current folder. Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the label is unavailable, only the drive letter and root path appear.
+
+Click an arrow to expand or collapse a branch. Click a drive or folder name to open it in the file list. Turn the option off to restore REAPER’s original My Computer shortcut. Requiem remembers the setting across restarts.
+
 ## File list
 
 ### Column layout

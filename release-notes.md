@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.8
+
+- On Windows, expand **My Computer** in the sidebar to browse drives and folders. Each drive shows its letter and volume label. **Requiem → Show drives under My Computer** is on by default.
+
 ## 0.0.7
 
 - Fixed transparent cover art in the preview pane. Transparent areas now show the current theme’s background, even after switching files or turning on **Show artwork in preview**.

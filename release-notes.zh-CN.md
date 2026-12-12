@@ -1,5 +1,9 @@
 # Requiem 更新日志
 
+## 0.0.8
+
+- 在 Windows 上，可展开侧栏的 **My Computer**，按层级浏览驱动器和文件夹。驱动器显示盘符和卷标。**Requiem → Show drives under My Computer**（在 My Computer 下显示驱动器）默认勾选。
+
 ## 0.0.7
 
 - 修复预览区透明封面下残留波形或上一张封面的问题。切换文件或开启 **Show artwork in preview** 后，透明区域会显示当前主题的背景色。
