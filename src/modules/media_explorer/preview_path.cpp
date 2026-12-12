@@ -3,15 +3,26 @@
 #include <commctrl.h>
 #endif
 #include "preview_path.hpp"
+#include "rows.hpp"
 #include "silence.hpp"
 #include <algorithm>
+#include <chrono>
 
 namespace media::preview_path {
 namespace {
 constexpr int channelsId=1457;
-HWND (*openExplorer)(const char*,bool){};
+requiem::RowResolver* rows{};
+requiem::RowResolver::ToggleState toggle{};
 HWND panel{};
-std::wstring file;
+std::wstring file,origin;
+using Clock=std::chrono::steady_clock;
+struct Navigation {
+    std::wstring folder,location,search;
+    std::optional<requiem::RowResolver::Database> opening;
+    Clock::time_point deadline{};
+} pending;
+constexpr int leadingPath=42052,enterOnly=42051;
+std::wstring temporarySearch;
 struct Folder {
     size_t start,end;
     int left{},right{};
@@ -61,10 +72,85 @@ void split(){
     }
 }
 void follow(size_t index){
-    if(index>=folders.size() || !openExplorer)return;
-    // Without the final separator REAPER selects the folder in its parent.
-    auto target=silence::utf8(file.substr(0,folders[index].end+1));
-    if(!target.empty())openExplorer(target.c_str(),false);
+    if(index>=folders.size() || !rows || !toggle)return;
+    pending={};
+    pending.folder=file.substr(0,folders[index].end+1);
+    pending.location=rows->location();
+    pending.search=rows->search();
+    rows->requestDatabase(file,origin);
+}
+
+// Select an address just like the native history dropdown. Opening a directory
+// as media would replace REAPER's preview source, even in keep-playing mode.
+void browse(HWND explorer,const std::wstring& target){
+    auto box=GetDlgItem(explorer,1002);
+    if(!box || target.empty())return;
+#ifdef _WIN32
+    auto text=target.c_str();
+#else
+    auto utf8=silence::utf8(target);
+    auto text=utf8.c_str();
+#endif
+    auto index=SendMessage(box,CB_FINDSTRINGEXACT,WPARAM(-1),LPARAM(text));
+    if(index<0)index=SendMessage(box,CB_ADDSTRING,0,LPARAM(text));
+    if(index<0)return;
+    SendMessage(box,CB_SETCURSEL,index,0);
+    SendMessage(explorer,WM_COMMAND,MAKEWPARAM(1002,CBN_SELCHANGE),LPARAM(box));
+}
+void restoreSearch(HWND explorer){
+    if(temporarySearch.empty())return;
+    temporarySearch.clear();
+    if(explorer && toggle(32063,leadingPath)==1)SendMessage(explorer,WM_COMMAND,leadingPath,0);
+}
+void filterFolder(HWND explorer,const std::wstring& folder){
+    HWND search=GetDlgItem(explorer,1015);
+    if(!search)return;
+    // Quote the full path including the separator so "Drums" cannot match
+    // "Drums 2". Use REAPER's own search to keep sort and metadata intact.
+    auto query=L"\""+folder+L"\"";
+    if(toggle(32063,leadingPath)==0){
+        SendMessage(explorer,WM_COMMAND,leadingPath,0);
+        temporarySearch=query;
+    }else if(!temporarySearch.empty())temporarySearch=query;
+    const bool enter=toggle(32063,enterOnly)==1;
+    if(enter)SendMessage(explorer,WM_COMMAND,enterOnly,0);
+#ifdef _WIN32
+    SetWindowTextW(search,query.c_str());
+#else
+    SetDlgItemText(explorer,1015,silence::utf8(query).c_str());
+#endif
+    SendMessage(explorer,WM_COMMAND,MAKEWPARAM(1015,CBN_EDITCHANGE),LPARAM(search));
+    if(enter)SendMessage(explorer,WM_COMMAND,enterOnly,0);
+}
+void navigate(HWND explorer){
+    if(!temporarySearch.empty() && rows->search()!=temporarySearch)restoreSearch(explorer);
+    if(pending.folder.empty())return;
+    const auto location=rows->location();
+    if(!pending.opening){
+        // Discard a slow lookup if the user has already browsed elsewhere.
+        if(location!=pending.location || rows->search()!=pending.search){pending={};return;}
+        auto db=rows->takeDatabase();
+        if(!db)return;
+        if(db->name.empty()){
+            auto folder=std::move(pending.folder);
+            pending={};
+            if(folder.size()>1 && folder[folder.size()-2]!=L':')folder.pop_back();
+            if(location!=folder)browse(explorer,folder);
+            return;
+        }
+        if(!db->matches(location)){
+            pending.opening=*db;
+            pending.deadline=Clock::now()+std::chrono::seconds(3);
+            browse(explorer,db->name);
+            return; // Directory changes clear the old query asynchronously.
+        }
+    }else if(!pending.opening->matches(location)){
+        if(location!=pending.location || Clock::now()>pending.deadline)pending={};
+        return;
+    }
+    auto folder=std::move(pending.folder);
+    pending={};
+    filterFolder(explorer,folder);
 }
 
 // Shorten the visible text only. Even a partially visible folder retains
@@ -278,8 +364,9 @@ bool notify(NMHDR* header){
     return true;
 }
 #endif
-void init(void* (*fn)(const char*)){
-    openExplorer=reinterpret_cast<decltype(openExplorer)>(fn("OpenMediaExplorer"));
+void init(void* (*fn)(const char*),requiem::RowResolver& resolver){
+    rows=&resolver;
+    toggle=reinterpret_cast<decltype(toggle)>(fn("GetToggleCommandStateEx"));
 #ifdef __linux__
     theme=reinterpret_cast<decltype(theme)>(fn("GetThemeColor"));
 #endif
@@ -287,8 +374,11 @@ void init(void* (*fn)(const char*)){
 void detach(){
     auto old=panel;
     panel=nullptr;
+    pending={};
+    restoreSearch(old && IsWindow(old)?GetParent(old):nullptr);
     if(old && IsWindow(old))DestroyWindow(old);
     file.clear();
+    origin.clear();
     folders.clear();
     hovered=-1;
     last={};
@@ -331,7 +421,7 @@ void relayout(){
     InvalidateRect(panel,nullptr,TRUE);
 }
 void update(HWND explorer,const std::wstring& path){
-    if(!openExplorer || path.empty()){
+    if(!rows || path.empty()){
         if(panel)detach();
         return;
     }
@@ -341,10 +431,13 @@ void update(HWND explorer,const std::wstring& path){
         dirty=true;
     }
     if(file!=path){
+        pending={};
+        origin=rows->location();
         file=path;
         split();
         dirty=true;
     }
+    navigate(explorer);
     relayout();
 #ifndef _WIN32
     // SWELL does not send WM_MOUSELEAVE. Check for exit on the host UI tick.

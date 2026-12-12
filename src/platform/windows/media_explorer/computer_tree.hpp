@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 namespace media::computer_tree {
-constexpr unsigned command=previewPathId+1;
+constexpr unsigned command=computerTreeId;
 constexpr char key[]="ShowDrivesUnderMyComputer";
 inline bool enabled=true;
 void init(void* (*getFunc)(const char*));

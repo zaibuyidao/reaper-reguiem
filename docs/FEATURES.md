@@ -18,6 +18,10 @@ Click an arrow to expand or collapse a branch. Click a drive or folder name to o
 
 ## File list
 
+### Grid lines
+
+Enable **Requiem → Show grid lines in file list** to show horizontal and vertical lines in details view. Requiem fills in missing lines using the list’s grid color and keeps native dividers in place. Turn the option off to restore REAPER’s original appearance. It’s off by default, and Requiem remembers your choice across restarts.
+
 ### Column layout
 
 Right-click a column header and open **Show/hide column** to toggle each extension column independently. The **Requiem** menu offers the same controls.
@@ -47,7 +51,12 @@ Click the **Artwork** header or choose **Sort column → Artwork** to sort using
 
 **Requiem → Show preview file path** is on by default. It shows the current preview file’s full path to the right of **Channels**, aligned with the right edge of Media Explorer. Requiem remembers this setting across sessions.
 
-The path uses a single text color with no underlines. Hover over a folder name to highlight it, then click to open it in Media Explorer. The filename and separators stay unchanged.
+The path uses a single text color with no underlines. Only the folder under the pointer changes color. Click any folder in the path to browse it. You can move between folders without interrupting playback or changing a paused position. The waveform and path stay with the current preview until you preview another file.
+
+- If a Media Explorer database contains the file, clicking a folder replaces the current search with its full path and lists indexed files in that folder and its subfolders. If several databases contain the file, Requiem prefers the one you previewed it from.
+- If no database contains the file, Media Explorer opens the folder directly.
+
+Clear the search to see the full database. If **Leading path** was off, Requiem enables it for the folder search and restores it when you change or clear the search.
 
 When space is limited, the path shortens from the left to keep the filename and nearest folders in view. The playback controls keep their space. Even a partially visible folder name opens the full folder path.
 

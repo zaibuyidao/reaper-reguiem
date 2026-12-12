@@ -58,7 +58,7 @@ void inspectHeader(HWND,UINT,UINT_PTR,DWORD){
 }
 void draw(HWND h,bool preview) {
     auto d=drawing(preview);
-    if(d.blocks.empty() && d.cells.empty() && d.pictures.empty())return;
+    if(!d.gridColor && d.blocks.empty() && d.cells.empty() && d.pictures.empty())return;
     PAINTSTRUCT ps{};
     auto dc=BeginPaint(h,&ps);
     if(!dc)return;
@@ -92,6 +92,54 @@ void draw(HWND h,bool preview) {
             MoveToEx(dc,cell.cursor,std::max(header,int(r.top)),nullptr);LineTo(dc,cell.cursor,r.bottom);
             SelectObject(dc,old);DeleteObject(pen);
         }
+    }
+    if(d.gridColor && header>0 && ListView_GetItemCount(h)>0){
+        // SWELL paints both scrollbars inside the list's client rectangle.
+        int width=0,columns=Header_GetItemCount(ListView_GetHeader(h));
+        for(int i=0;i<columns && width<=bounds.right;++i)width+=ListView_GetColumnWidth(h,i);
+        int count=ListView_GetItemCount(h);
+        int first=std::max(0,ListView_GetTopIndex(h));
+        int end=std::min(count,first+std::clamp(ListView_GetCountPerPage(h)+2,1,512));
+        auto brush=CreateSolidBrush(*d.gridColor);
+        int bottom=header;
+        for(int i=first;i<end;++i){
+            RECT r{};
+            if(!ListView_GetItemRect(h,i,&r,LVIR_BOUNDS))break;
+            if(i==first){
+                int available=bounds.bottom-header-(width>bounds.right?GetSystemMetrics(SM_CYHSCROLL):0);
+                if(count>available/std::max(1,int(r.bottom-r.top)))bounds.right-=GetSystemMetrics(SM_CXVSCROLL);
+                if(width>bounds.right)bounds.bottom-=GetSystemMetrics(SM_CYHSCROLL);
+            }
+            bottom=std::min(int(bounds.bottom),int(r.bottom));
+            if(r.bottom>bounds.bottom)break;
+            if(r.bottom<=header)continue;
+            RECT line{0,r.bottom-1,bounds.right,r.bottom};
+            FillRect(dc,&line,brush);
+        }
+        // SWELL returns the entire row for subitem zero (File). Anchor the
+        // display order to another cell so horizontal scrolling is included.
+        std::vector<int> order(columns);
+        if(bottom>header && ListView_GetColumnOrderArray(h,columns,order.data())){
+            int x=0;
+            for(int col:order){
+                RECT cell{};
+                if(col && ListView_GetSubItemRect(h,first,col,LVIR_BOUNDS,&cell)){
+                    x+=cell.left;
+                    break;
+                }
+                x-=ListView_GetColumnWidth(h,col);
+            }
+            if(columns==1)x=0;
+            for(int col:order){
+                int size=ListView_GetColumnWidth(h,col);
+                x+=size;
+                if(x>bounds.right)break;
+                if(x<=0 || size<=0)continue;
+                RECT line{x-1,header,x,bottom};
+                FillRect(dc,&line,brush);
+            }
+        }
+        DeleteObject(brush);
     }
     EndPaint(h,&ps);
 }

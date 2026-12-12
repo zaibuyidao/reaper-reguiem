@@ -75,6 +75,31 @@ void covers::paint(HDC,const Image& image,RECT r){
         [path fill];
         if(cell.cursor>=0){ink(d.playColor);NSRectFill(NSMakeRect(cell.cursor,r.top,1,r.bottom-r.top));}
     }
+    if(d.gridColor){
+        auto table=(NSTableView*)self.superview;
+        auto rows=[table rowsInRect:dirty];
+        if(!rows.length)return;
+        auto grid=[NSBezierPath bezierPath];
+        auto native=table.gridStyleMask;
+        if(!(native & (NSTableViewSolidHorizontalGridLineMask|NSTableViewDashedHorizontalGridLineMask))){
+            for(NSUInteger i=rows.location;i<NSMaxRange(rows);++i){
+                auto y=NSMaxY([table rectOfRow:i]);
+                [grid appendBezierPathWithRect:NSMakeRect(NSMinX(dirty),y-1,NSWidth(dirty),1)];
+            }
+        }
+        if(!(native & NSTableViewSolidVerticalGridLineMask)){
+            auto columns=[table columnIndexesInRect:dirty];
+            auto bottom=NSMaxY([table rectOfRow:NSMaxRange(rows)-1]);
+            for(auto i=columns.firstIndex;i!=NSNotFound;i=[columns indexGreaterThanIndex:i]){
+                auto col=[table rectOfColumn:i];
+                if(NSWidth(col)>0)
+                    [grid appendBezierPathWithRect:NSMakeRect(NSMaxX(col)-1,NSMinY(dirty),1,bottom-NSMinY(dirty))];
+            }
+        }
+        if(table.gridColor)[table.gridColor setFill];
+        else ink(*d.gridColor);
+        [grid fill];
+    }
 }
 @end
 

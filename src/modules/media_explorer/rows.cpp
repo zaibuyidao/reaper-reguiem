@@ -86,7 +86,8 @@ bool plainFile(std::string_view tail) {
     }
     return (count==3 || count==4) && fields[1]=="0" && (count==3 || fields[3]=="0");
 }
-fs::path databaseFile(const std::wstring& resource, const std::wstring& location) {
+using Database=RowResolver::Database;
+std::vector<Database> databases(const std::wstring& resource) {
     std::ifstream ini(nativePath(resource)/"reaper.ini",std::ios::binary);
     std::map<std::string,std::string> slots,labels;
     bool inSection=false;
@@ -100,13 +101,21 @@ fs::path databaseFile(const std::wstring& resource, const std::wstring& location
         if (eq==line.npos || pos>=eq || line.find_first_not_of("0123456789",pos)!=eq) continue;
         (pos==9?labels:slots)[line.substr(pos,eq-pos)]=line.substr(eq+1);
     }
-    fs::path result;
+    std::vector<Database> result;
     for (auto& slot:slots) {
         fs::path name=nativePath(wide(slot.second));
         if (name.has_parent_path() || !equal(widePath(name.extension()),L".ReaperFileList")) continue;
         auto label=labels.find(slot.first);
-        if (!equal(widePath(name),location) && (label==labels.end() || !equal(wide(label->second),location))) continue;
-        auto candidate=nativePath(resource)/"MediaDB"/name;
+        result.push_back({widePath(name),label==labels.end()?L"DB: "+widePath(name.stem()):wide(label->second)});
+    }
+    return result;
+}
+fs::path databaseFile(const std::wstring& resource, const std::wstring& location,
+                      const std::vector<Database>& shortcuts) {
+    fs::path result;
+    for (const auto& db:shortcuts) {
+        if (!equal(db.name,location) && !equal(db.label,location)) continue;
+        auto candidate=nativePath(resource)/"MediaDB"/nativePath(db.name);
         if (!result.empty() && result!=candidate) return {};
         result=std::move(candidate);
     }
@@ -129,15 +138,14 @@ fs::path databaseFile(const std::wstring& resource, const std::wstring& location
     if (name.find_first_of(L"/\\:")!=name.npos || !usable(name)) return {};
     return nativePath(resource)/"MediaDB"/nativePath(name);
 }
-template<typename Cancel>
-std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
+template<typename Cancel,typename Visit>
+bool readFiles(const fs::path& file,Cancel cancelled,Visit visit) {
     std::ifstream stream(file,std::ios::binary);
-    if (!stream) return {};
-    auto idx=std::make_shared<Index>();
+    if (!stream) return false;
     std::string base;
     std::uint64_t n=0;
     for (std::string line;std::getline(stream,line);) {
-        if ((++n % 256)==0 && cancelled()) return {};
+        if ((++n % 256)==0 && cancelled()) return false;
         if (line.compare(0,5,"PATH ")==0) { base=token(std::string_view(line).substr(5));continue; }
         if (line.compare(0,5,"FILE ")!=0) continue;
         std::string_view fields;
@@ -147,20 +155,61 @@ std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
             if (!absolute(std::string_view(base)) || name[0]==sep) continue;
             name=base+(base.back()==sep?"":std::string(1,sep))+name;
         }
-        if (idx->names.size()+name.size()>192ULL*1024*1024 || idx->entries.size()>=2000000) return {};
+        if (!visit(name,fields))return false;
+    }
+    return stream.eof() && !cancelled();
+}
+template<typename Cancel>
+std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
+    auto idx=std::make_shared<Index>();
+    if(!readFiles(file,cancelled,[&](const std::string& name,std::string_view fields){
+        if (idx->names.size()+name.size()>192ULL*1024*1024 || idx->entries.size()>=2000000) return false;
         auto pos=name.find_last_of(sep);
         auto leaf=wide(std::string_view(name).substr(pos==name.npos ? 0 : pos+1));
-        if (leaf.empty()) continue;
+        if (leaf.empty()) return true;
         auto bytes=static_cast<std::uint32_t>(name.size());
         if(!plainFile(fields)) bytes|=unknownLayout;
         idx->entries.push_back({leafHash(leaf),static_cast<std::uint32_t>(idx->names.size()),bytes});
         idx->names.append(name);
-    }
-    if (!stream.eof() || cancelled()) return {};
+        return true;
+    }))return {};
     std::sort(idx->entries.begin(),idx->entries.end(),[](const Record& a,const Record& b){return a.hash<b.hash;});
     return idx;
 }
+template<typename Cancel>
+Database findDatabase(const std::wstring& resource,const std::wstring& file,
+                      const std::wstring& origin,const std::wstring& current,Cancel cancelled) {
+    auto dbs=databases(resource);
+    // Prefer the database that supplied the preview, even after browsing away.
+    for(const auto& location:{current,origin}){
+        if(location.empty() || absolute(std::wstring_view(location)))continue;
+        auto path=databaseFile(resource,location,dbs);
+        if(path.empty())continue;
+        auto name=widePath(path.filename());
+        auto it=std::find_if(dbs.begin(),dbs.end(),[&](const auto& db){return equal(db.name,name);});
+        if(it==dbs.end())dbs.insert(dbs.begin(),{name,location});
+        else std::rotate(dbs.begin(),it,it+1);
+    }
+    for(const auto& db:dbs){
+        if(cancelled())break;
+        bool match=false;
+        readFiles(nativePath(resource)/"MediaDB"/nativePath(db.name),cancelled,
+            [&](const std::string& name,std::string_view){
+                match=equal(wide(name),file);
+                return !match;
+            });
+        if(match)return db;
+    }
+    return {};
+}
 } // namespace
+
+bool RowResolver::Database::matches(const std::wstring& location) const {
+    if(equal(location,label) || equal(location,name))return true;
+    // SWELL may display "DB: <stem>" even when a shortcut has a custom label.
+    auto dot=name.find_last_of(L'.');
+    return dot!=name.npos && equal(location,L"DB: "+name.substr(0,dot));
+}
 
 struct RowResolver::Impl {
     HWND explorer{},list{};
@@ -174,11 +223,15 @@ struct RowResolver::Impl {
     bool stopping=false;
     std::wstring wantResource,wantLocation;
     std::shared_ptr<const Index> ready,active;
+    struct Lookup { std::wstring file,origin,current; };
+    std::optional<Lookup> lookup;
+    std::optional<Database> answer;
+    std::atomic<uint64_t> lookupId{};
     std::uint64_t published{},consumed{};
     std::thread worker;
     Impl():worker([this]{run();}) {}
     ~Impl() {
-        {std::lock_guard lock(mutex);stopping=true;++revision;}
+        {std::lock_guard lock(mutex);stopping=true;++revision;++lookupId;}
         changed.notify_one();
         if (worker.joinable()) worker.join();
     }
@@ -195,9 +248,23 @@ struct RowResolver::Impl {
         std::uintmax_t bytes=0;
         for (;;) {
             std::unique_lock lock(mutex);
-            if (wantLocation.empty()) changed.wait(lock,[&]{return stopping || current!=revision;});
-            else changed.wait_for(lock,2s,[&]{return stopping || current!=revision;});
+            auto work=[&]{return stopping || current!=revision || lookup.has_value();};
+            if (wantLocation.empty()) changed.wait(lock,work);
+            else changed.wait_for(lock,2s,work);
             if (stopping) return;
+            if(lookup){
+                auto job=std::move(*lookup);
+                lookup.reset();
+                auto id=lookupId.load();
+                auto dir=wantResource;
+                lock.unlock();
+                Database db;
+                try {db=findDatabase(dir,job.file,job.origin,job.current,[&]{return id!=lookupId;});}
+                catch(...){}
+                lock.lock();
+                if(id==lookupId)answer=std::move(db);
+                continue;
+            }
             bool moved=current!=revision;
             current=revision;
             auto loc=wantLocation,dir=wantResource;
@@ -205,7 +272,7 @@ struct RowResolver::Impl {
             if (moved) lastFile.clear();
             if (loc.empty()) continue;
             try {
-                auto file=databaseFile(dir,loc);
+                auto file=databaseFile(dir,loc,databases(dir));
                 std::error_code ec;
                 auto mtime=fs::last_write_time(file,ec);
                 if (ec) file.clear();
@@ -225,6 +292,31 @@ struct RowResolver::Impl {
 RowResolver::RowResolver()=default;
 RowResolver::~RowResolver()=default;
 void RowResolver::shutdown() { impl_.reset(); }
+std::wstring RowResolver::location() const {return impl_?title(GetDlgItem(impl_->explorer,1002)):L"";}
+std::wstring RowResolver::search() const {return impl_?title(GetDlgItem(impl_->explorer,1015)):L"";}
+void RowResolver::requestDatabase(const std::wstring& file,const std::wstring& origin) {
+    if(!impl_)return;
+    auto& x=*impl_;
+    auto location=this->location();
+    const bool indexed=x.active && equal(x.location,location) &&
+        (equal(origin,location) || absolute(std::wstring_view(origin))) && !x.active->lookup(file).empty();
+    std::lock_guard lock(x.mutex);
+    ++x.lookupId;
+    x.answer.reset();
+    x.lookup.reset();
+    if(indexed)x.answer=Database{location,location};
+    else {
+        x.lookup=Impl::Lookup{file,origin,location};
+        x.changed.notify_one();
+    }
+}
+std::optional<RowResolver::Database> RowResolver::takeDatabase() {
+    if(!impl_)return {};
+    std::lock_guard lock(impl_->mutex);
+    auto result=std::move(impl_->answer);
+    impl_->answer.reset();
+    return result;
+}
 void RowResolver::reset(HWND explorer,HWND list,const wchar_t* resource,ToggleState toggle) {
     if (!impl_) {
         if (!explorer || !list) return;
@@ -236,8 +328,8 @@ void RowResolver::reset(HWND explorer,HWND list,const wchar_t* resource,ToggleSt
 bool RowResolver::refresh() {
     if (!impl_) return false;
     auto& x=*impl_;
-    auto location=title(GetDlgItem(x.explorer,1002));slashes(location);
-    auto query=title(GetDlgItem(x.explorer,1015));
+    auto location=this->location();slashes(location);
+    auto query=search();
     int recursive=x.toggle?x.toggle(32063,42019):-1;
     int leading=x.toggle?x.toggle(32063,42134):-1;
     bool moved=x.location!=location;

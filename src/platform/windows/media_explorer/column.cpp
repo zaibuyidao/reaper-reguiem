@@ -49,6 +49,7 @@ HWND explorer{}, list{};
 HMENU explorerMenuBar{}, waveformMenu{};
 int& waveColumn=waveform.index;
 DWORD addedListStyles{};
+COLORREF nativeGrid=CLR_INVALID;
 
 bool changing{}, dirty = true, refreshPending{}, disabled{}, auditionReady{}, skipSilence=true;
 bool peaksNeedRows{};
@@ -226,7 +227,7 @@ bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
-           id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId ||
+           id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
            id==toggleFromStartId || id==sizesId || id==computer_tree::command || isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -285,6 +286,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,previewPathId,MF_BYCOMMAND|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,computer_tree::command,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,computer_tree::command,MF_BYCOMMAND|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,fileGridId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,fileGridId,MF_BYCOMMAND|(fileGrid?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -308,6 +311,8 @@ bool appendRequiemItems(HMENU menu) {
     return ok && AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED),
                     computer_tree::command,L"Show drives under My Computer") &&
+        AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
+                    fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
 }
 
@@ -587,6 +592,60 @@ void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
     if(auto item=display(row))if(auto pic=covers::find(item->path))
         covers::paint(dc,*pic,covers::fitCell(r,pic->w,pic->h));
 }
+// REAPER's Windows dark mode draws its own dividers and overrides genlist_grid.
+// Read an intact edge before adding any lines. Keep the last result when a
+// narrow repaint (e.g. the playback cursor) doesn't include a divider.
+void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
+    if(first>=end || !details(list) || (ListView_GetExtendedListViewStyle(list)&LVS_EX_GRIDLINES))return;
+    RECT row{},last{};
+    if(!ListView_GetItemRect(list,first,&row,LVIR_BOUNDS) ||
+       !ListView_GetItemRect(list,end-1,&last,LVIR_BOUNDS))return;
+    auto hd=header();
+    const int count=Header_GetItemCount(hd);
+    const int y=row.top+2;
+    bool sample=y>=clip.top && y+2<clip.bottom;
+    std::vector<int> edges;
+    for(int i=0;i<count;++i){
+        RECT col{};
+        const auto index=Header_OrderToIndex(hd,i);
+        if(!Header_GetItemRect(hd,index,&col) || col.right<=col.left)continue;
+        MapWindowPoints(hd,list,reinterpret_cast<POINT*>(&col),2);
+        const int x=col.right;
+        if(x>clip.right)break;
+        if(x<=clip.left)continue;
+        // A full-width cover can reach the edge and resemble a divider.
+        if(sample && index!=artwork.index && x-3>=clip.left && x-col.left>=6){
+            auto bg=GetPixel(dc,x-3,y);
+            if(bg!=CLR_INVALID){
+                sample=false;
+                nativeGrid=CLR_INVALID;
+                for(int edge:{x-2,x-1}){
+                    auto c=GetPixel(dc,edge,y);
+                    if(c!=bg && c!=CLR_INVALID && c==GetPixel(dc,edge,y+2)){
+                        nativeGrid=c;
+                        break;
+                    }
+                }
+            }
+        }
+        if(!sample && nativeGrid!=CLR_INVALID)break;
+        edges.push_back(x);
+    }
+    const int themed=getThemeColor?getThemeColor("genlist_grid",0):-1;
+    auto brush=CreateSolidBrush(nativeGrid!=CLR_INVALID?nativeGrid:
+                                themed<0?GetSysColor(COLOR_3DSHADOW):COLORREF(themed));
+    if(nativeGrid==CLR_INVALID)for(int x:edges){
+        RECT line{x-1,row.top,x,last.bottom};
+        FillRect(dc,&line,brush);
+    }
+    for(int i=first;i<end;++i){
+        if(!ListView_GetItemRect(list,i,&row,LVIR_BOUNDS) || row.bottom>clip.bottom)break;
+        if(row.bottom<=clip.top)continue;
+        RECT line{clip.left,row.bottom-1,clip.right,row.bottom};
+        FillRect(dc,&line,brush);
+    }
+    DeleteObject(brush);
+}
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     if(m==WM_NOTIFY && l) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
@@ -629,6 +688,13 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if(m==WM_COMMAND && !l) {
         for(auto& c:extras)if(w==c.command){toggleColumn(c);return 0;}
+        if(w==fileGridId){
+            fileGrid=!fileGrid;
+            if(setSetting)setSetting(settingsSection,fileGridKey,fileGrid?"1":"0",true);
+            updateWaveformMenuCheck();
+            InvalidateRect(list,nullptr,FALSE);
+            return 0;
+        }
         if(w==computer_tree::command){
             computer_tree::enabled=!computer_tree::enabled;
             if(setSetting)setSetting(settingsSection,computer_tree::key,computer_tree::enabled?"1":"0",true);
@@ -720,7 +786,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED))return 0;
     }
-    if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont()) && !changing) {
+    if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont() || fileGrid) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==list) {
             if(anyColumn() && (hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA)) {
@@ -753,16 +819,17 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
                     // The list can paint newly exposed rows before the host
                     // timer runs. Bind them here and rasterize from RAM in draw().
                     if(anyColumn())bindRows();
-                    return answer|(anyColumn()?CDRF_NOTIFYPOSTPAINT:0)|(sizes::paintFont()?CDRF_NOTIFYITEMDRAW:0);
+                    return answer|((anyColumn() || fileGrid)?CDRF_NOTIFYPOSTPAINT:0)|(sizes::paintFont()?CDRF_NOTIFYITEMDRAW:0);
                 }
-                if(stage==CDDS_POSTPAINT && anyColumn()) {
-                    auto fg=listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT);
-                    if(!(GetWindowLongPtrW(list,GWL_STYLE)&LVS_OWNERDRAWFIXED)) {
-                        RECT clip{}; GetClipBox(cd->nmcd.hdc,&clip);
-                        int first=ListView_GetTopIndex(list), count=ListView_GetItemCount(list);
-                        int end=std::min(count,first+std::clamp(ListView_GetCountPerPage(list)+2,1,512));
-                        for(int i=first;i<end;++i)drawRow(cd->nmcd.hdc,i,fg,&clip);
-                    }
+                if(stage==CDDS_POSTPAINT && (anyColumn() || fileGrid)) {
+                    auto dc=cd->nmcd.hdc;
+                    RECT clip{}; GetClipBox(dc,&clip);
+                    const bool cells=anyColumn() && !(GetWindowLongPtrW(list,GWL_STYLE)&LVS_OWNERDRAWFIXED);
+                    const auto fg=listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT);
+                    int first=ListView_GetTopIndex(list), count=ListView_GetItemCount(list);
+                    int end=std::min(count,first+std::clamp(ListView_GetCountPerPage(list)+2,1,512));
+                    if(cells)for(int i=first;i<end;++i)drawRow(dc,i,fg,&clip);
+                    if(fileGrid)drawFileGrid(dc,clip,first,end);
                 }
                 return answer;
             }
@@ -794,6 +861,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
         return result;
     }
     if(!changing) {
+        if(m==WM_THEMECHANGED || m==WM_SYSCOLORCHANGE)nativeGrid=CLR_INVALID;
         if(m==WM_NOTIFY && l && setSetting && anyColumn()) {
             auto* n=reinterpret_cast<NMHEADERW*>(l);
             if(n->hdr.hwndFrom==header() && extensionAt(n->iItem) &&
@@ -870,6 +938,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
+    nativeGrid=CLR_INVALID;
     computer_tree::detach();
     sizes::detach();
     preview_path::detach();
@@ -967,7 +1036,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);
-    preview_path::init(info->GetFunc);
+    preview_path::init(info->GetFunc,resolver);
     computer_tree::init(info->GetFunc);
     segmentDropReady=auditionReady;
     toggleState=reinterpret_cast<requiem::RowResolver::ToggleState>(info->GetFunc("GetToggleCommandStateEx"));

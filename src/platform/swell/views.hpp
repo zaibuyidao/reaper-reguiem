@@ -19,6 +19,7 @@ struct Drawing {
     std::vector<Cell> cells;
     std::vector<Block> blocks;
     int height{}, playColor{};
+    std::optional<int> gridColor;
     std::optional<silence::Span> selected;
 };
 Drawing drawing(bool preview);

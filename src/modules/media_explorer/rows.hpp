@@ -1,6 +1,7 @@
 #pragma once
 #include "reaper_plugin.h"
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace requiem {
@@ -18,6 +19,15 @@ public:
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
     std::wstring path(int row) const;
+    std::wstring location() const;
+    std::wstring search() const;
+    struct Database {
+        std::wstring name,label;
+        bool matches(const std::wstring& location) const;
+    };
+    // A completed lookup with an empty name means ordinary folder browsing.
+    void requestDatabase(const std::wstring& file,const std::wstring& origin);
+    std::optional<Database> takeDatabase();
     void sortByArtwork();
     bool readingMetadata() const;
 private:

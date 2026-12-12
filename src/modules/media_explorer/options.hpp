@@ -21,4 +21,8 @@ constexpr unsigned previewArtworkId=sortArtworkId+1;
 constexpr char previewArtworkKey[]="ShowArtworkInPreview";
 constexpr unsigned previewPathId=previewArtworkId+1;
 constexpr char previewPathKey[]="ShowPreviewFilePath";
+constexpr unsigned computerTreeId=previewPathId+1;
+constexpr unsigned fileGridId=computerTreeId+1;
+// Retain the setting from the horizontal-only preview build.
+constexpr char fileGridKey[]="ShowFileListRowSeparators";
 }

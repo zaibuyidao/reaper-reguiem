@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.11
+
+- Added **Show grid lines in file list** to fill in missing horizontal and vertical lines using the list’s grid color. The option is off by default.
+- Clicking folders in the preview path keeps the waveform, playback position and play or pause state intact. For indexed files, Media Explorer searches the database for the selected folder and its subfolders. For other files, it opens the folder directly.
+
 ## 0.0.10
 
 - Fixed duplicate **Requiem** entries in the Media Explorer context menu on Windows.

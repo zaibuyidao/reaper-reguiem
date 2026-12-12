@@ -138,6 +138,7 @@ void checks(HMENU menu) {
     for(auto& c:extras)check(c.command,!c.hidden);
     check(previewArtworkId,preview_artwork::enabled);
     check(previewPathId,preview_path::enabled);
+    check(fileGridId,fileGrid);
     check(toggleSilenceId,skip);
     check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
     EnableMenuItem(menu,gapMenuIndex,MF_BYPOSITION|(skip?MF_ENABLED:MF_GRAYED));
@@ -170,6 +171,7 @@ HMENU menuItems(){
     add(h,"Skip segments shorter than",UINT_PTR(m),MF_POPUP);
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
+    add(h,"Show grid lines in file list",fileGridId);
     add(h,"Row height and text size...",sizesId);
     checks(h);
     return h;
@@ -207,6 +209,11 @@ bool action(unsigned id) {
     for(auto& c:extras)if(id==c.command){
         c.hidden=!c.hidden;save(c.visibilityKey,c.hidden);
         ensureColumns();checks(popup);repaint(true,false);return true;
+    }
+    if(id==fileGridId){
+        fileGrid=!fileGrid;
+        save(fileGridKey,fileGrid);
+        checks(popup);repaint(true,false);return true;
     }
     if(id==sizesId){sizes::show(explorer);lastRows={};}
     else if(id==previewArtworkId){
@@ -486,7 +493,9 @@ Drawing drawing(bool previewOnly){
             d.blocks=project(analysis.get(),minima[minIndex].ms,reversed,layout.origin,layout.width,layout.client.right);
             d.selected=selected;
         }
-    } else if(anyColumn() && !changing){
+    } else if(!changing){
+        if(fileGrid && count()>0)d.gridColor=color("genlist_grid",GetSysColor(COLOR_3DSHADOW));
+        if(!anyColumn())return d;
         // Use the live viewport for cache hits even before the next timer tick.
         if(artwork.index>=0){
             int start=std::max(0,ListView_GetTopIndex(list));
@@ -537,7 +546,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
-    preview_path::init(fn);
+    preview_path::init(fn,rows);
     sizes::init(read,write);
     loadColumns(read);covers::init(fn);
     preview_artwork::enabled=*setting(previewArtworkKey)=='1';

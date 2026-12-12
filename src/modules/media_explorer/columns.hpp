@@ -31,6 +31,7 @@ inline std::array<ExtraColumn,2> extras{{
 }};
 inline auto& waveform=extras[0];
 inline auto& artwork=extras[1];
+inline bool fileGrid{};
 
 inline bool anyColumn(){return std::any_of(extras.begin(),extras.end(),[](auto& c){return c.index>=0;});}
 inline ExtraColumn* extensionAt(int index){
@@ -42,6 +43,7 @@ inline void loadColumns(const char* (*read)(const char*,const char*)) {
         auto s=read?read("Requiem",key):nullptr;
         return s && *s?std::atoi(s):fallback;
     };
+    fileGrid=value(fileGridKey,0)!=0;
     for(auto& c:extras) {
         c.hidden=value(c.visibilityKey,c.initiallyHidden)!=0;
         c.width=value(c.widthKey,c.initialWidth);
