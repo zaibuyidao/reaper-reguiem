@@ -572,6 +572,11 @@ void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
         covers::paint(dc,*pic,covers::fitCell(r,pic->w,pic->h));
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==WM_NOTIFY && l) {
+        auto* hdr=reinterpret_cast<NMHDR*>(l);
+        if(hdr->code==NM_CUSTOMDRAW && hdr->idFrom==1000)
+            return sizes::drawSidebar(*reinterpret_cast<NMCUSTOMDRAW*>(l),DefSubclassProc(h,m,w,l));
+    }
     if(m==WM_NOTIFY && l && computer_tree::notify(*reinterpret_cast<NMHDR*>(l)))return 0;
     if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
     if(m==WM_SIZE){

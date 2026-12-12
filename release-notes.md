@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.9
+
+- **Row height and text size... → Tree arrow size** lets you resize the sidebar arrows independently of the text. On Windows, spacing adjusts as arrows grow to keep them clear of folder names and native dotted lines.
+
 ## 0.0.8
 
 - On Windows, expand **My Computer** in the sidebar to browse drives and folders. Each drive shows its letter and volume label. **Requiem → Show drives under My Computer** is on by default.

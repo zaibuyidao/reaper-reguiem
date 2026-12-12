@@ -74,12 +74,15 @@ The silence and segment duration settings are independent. Both offer 100, 200, 
 
 ## Row height and text size
 
-Open **Requiem → Row height and text size...** to adjust each setting independently. All three start with REAPER’s defaults and remain active when the Waveform column is hidden.
+Open **Requiem → Row height and text size...** to adjust each setting independently. All four start with REAPER’s defaults and remain active when the Waveform column is hidden.
 
 | Setting | Range |
 | --- | --- |
 | File list row height | 16–64 px |
 | File list text size | 10–24 px |
 | Sidebar text size | 10–24 px |
+| Tree arrow size | 10–24 px on Windows and Linux, 12–24 px on macOS |
+
+Adjust the tree arrows independently of the sidebar text. On Windows, larger arrows get more room beside the folder names and at both ends of the native dotted lines. **Use Default** restores REAPER’s original arrows and spacing.
 
 Use **−** and **+** or type a whole number to preview the change. Rows expand as needed to fit the text. **Use Default** restores REAPER’s default for that setting only. **OK** saves your changes across sessions. **Cancel** discards them.

@@ -74,12 +74,15 @@
 
 ## 行高与文字大小
 
-打开 **Requiem → Row height and text size...**，即可分别调整以下三项设置。初始值均采用 REAPER 默认值，隐藏 Waveform 列后仍然生效。
+打开 **Requiem → Row height and text size...**，即可分别调整以下四项设置。初始值均采用 REAPER 默认值，隐藏 Waveform 列后仍然生效。
 
 | 设置 | 范围 |
 | --- | --- |
 | File list row height（文件列表行高） | 16–64 px |
 | File list text size（文件列表文字大小） | 10–24 px |
 | Sidebar text size（侧栏文字大小） | 10–24 px |
+| Tree arrow size（树形箭头大小） | Windows 和 Linux 为 10–24 px，macOS 为 12–24 px |
+
+展开和折叠箭头的大小可独立于侧栏字号调整。在 Windows 上，放大箭头时，箭头右侧与文件夹名称之间、系统虚线的两端都会相应留出空白。点击 **Use Default** 可恢复 REAPER 原有的箭头和间距。
 
 点击 **−**、**+** 或直接输入整数即可预览效果。行高会自动为文字留出足够空间。**Use Default** 仅恢复该项的 REAPER 默认值。点击 **OK** 保存更改，重启后仍然生效。点击 **Cancel** 放弃本次更改。

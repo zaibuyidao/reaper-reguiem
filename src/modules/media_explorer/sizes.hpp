@@ -1,5 +1,8 @@
 #pragma once
 #include "module.hpp"
+#ifdef _WIN32
+#include <commctrl.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -7,9 +10,15 @@
 
 namespace media::sizes {
 // Zero follows the host, including changes of theme and screen scale.
-using Values=std::array<int,3>;
-inline constexpr Values minimum{16,10,10},maximum{64,24,24};
-inline constexpr const char* keys[]{"FileRowHeight","FileTextSize","SidebarTextSize"};
+inline constexpr int settingCount=4;
+using Values=std::array<int,settingCount>;
+#ifdef __APPLE__
+inline constexpr int minArrow=12;
+#else
+inline constexpr int minArrow=10;
+#endif
+inline constexpr Values minimum{16,10,10,minArrow},maximum{64,24,24,24};
+inline constexpr const char* keys[]{"FileRowHeight","FileTextSize","SidebarTextSize","TreeArrowSize"};
 inline Values saved{},defaults{},draft{};
 inline void (*persist)(const char*,const char*,const char*,bool){};
 inline bool editing{},updating{};
@@ -20,7 +29,7 @@ inline int number(const std::string& s,int i) {
 }
 inline void init(const char* (*get)(const char*,const char*),decltype(persist) set) {
     persist=set;
-    for(int i=0;i<3;++i) {
+    for(int i=0;i<settingCount;++i) {
         auto v=get?get("Requiem",keys[i]):nullptr;
         saved[i]=v?number(v,i):0;
     }
@@ -31,6 +40,9 @@ void apply(const Values&);
 void show(HWND owner);
 #ifndef __APPLE__
 HFONT paintFont();
+#endif
+#ifdef _WIN32
+LRESULT drawSidebar(const NMCUSTOMDRAW& draw,LRESULT result);
 #endif
 
 // Each row uses consecutive IDs for minus, value, plus and Use Default.
@@ -51,7 +63,7 @@ inline int input(HWND dialog,int i) {
 }
 inline void preview(HWND dialog) {
     bool valid=true;
-    for(int i=0;i<3;++i) {
+    for(int i=0;i<settingCount;++i) {
         int id=1100+i*10,n=input(dialog,i);
         EnableWindow(GetDlgItem(dialog,id),n>minimum[i]);
         EnableWindow(GetDlgItem(dialog,id+2),n && n<maximum[i]);
@@ -64,7 +76,7 @@ inline void preview(HWND dialog) {
 inline INT_PTR CALLBACK dialogProc(HWND h,UINT msg,WPARAM w,LPARAM) {
     if(msg==WM_INITDIALOG) {
         draft=saved;
-        for(int i=0;i<3;++i)display(h,i);
+        for(int i=0;i<settingCount;++i)display(h,i);
         preview(h);
         return TRUE;
     }
@@ -73,19 +85,19 @@ inline INT_PTR CALLBACK dialogProc(HWND h,UINT msg,WPARAM w,LPARAM) {
     int id=LOWORD(w);
     if(id==IDCANCEL || id==IDOK) {
         if(id==IDOK) {
-            for(int i=0;i<3;++i) {
+            for(int i=0;i<settingCount;++i) {
                 int n=input(h,i);
                 if(!n)return TRUE;
                 if(n!=value(i))draft[i]=n;
             }
             saved=draft;
-            if(persist)for(int i=0;i<3;++i)
+            if(persist)for(int i=0;i<settingCount;++i)
                 persist("Requiem",keys[i],std::to_string(saved[i]).c_str(),true);
         }
         EndDialog(h,id);
         return TRUE;
     }
-    if(id<1100 || id>1123)return FALSE;
+    if(id<1100 || id>1100+10*(settingCount-1)+3)return FALSE;
     int i=(id-1100)/10,action=id%10;
     if(action==1) {
         if(HIWORD(w)!=EN_CHANGE)return FALSE;

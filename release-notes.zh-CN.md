@@ -1,5 +1,9 @@
 # Requiem 更新日志
 
+## 0.0.9
+
+- 新增 **Row height and text size... → Tree arrow size**（树形箭头大小），可独立调整侧栏箭头大小，不影响文字大小。在 Windows 上，间距随箭头放大而调整，让箭头与文件夹名称、系统绘制的连接虚线之间保持空隙。
+
 ## 0.0.8
 
 - 在 Windows 上，可展开侧栏的 **My Computer**，按层级浏览驱动器和文件夹。驱动器显示盘符和卷标。**Requiem → Show drives under My Computer**（在 My Computer 下显示驱动器）默认勾选。
