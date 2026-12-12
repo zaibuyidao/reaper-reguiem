@@ -394,6 +394,22 @@ void addPopupWaveformMenu(HMENU menu) {
         for(auto& c:extras)if(c.index>=0)DeleteMenu(menu,10040000+c.index,MF_BYCOMMAND);
         return;
     }
+    // REAPER reuses the context menu across openings, even after redocking.
+    // Only the input hook and selection state are local to one menu loop.
+    for(int i=0;i<GetMenuItemCount(menu);++i) {
+        HMENU sub=GetSubMenu(menu,i);
+        if(!sub || GetMenuItemID(sub,0)!=toggleWaveformId ||
+           GetMenuState(sub,toggleSegmentsId,MF_BYCOMMAND)==UINT(-1))continue;
+        wchar_t title[84]{};
+        GetMenuStringW(menu,i,title,84,MF_BYPOSITION);
+        if(lstrcmpW(title,extensionTitle))continue;
+        if(!explorerPopup.checkboxMenu)explorerPopup.checkboxMenu=sub;
+        else if(DeleteMenu(menu,i,MF_BYPOSITION))--i;
+    }
+    if(explorerPopup.checkboxMenu){
+        updateRequiemChecks(explorerPopup.checkboxMenu);
+        return;
+    }
     // The Explorer's general popup exposes Show and Options as siblings.
     // Insert beside Options, outside its native submenu.
     constexpr UINT startOnBarCommand=42171;

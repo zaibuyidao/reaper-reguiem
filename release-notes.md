@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.10
+
+- Fixed duplicate **Requiem** entries in the Media Explorer context menu on Windows.
+
 ## 0.0.9
 
 - **Row height and text size... → Tree arrow size** lets you resize the sidebar arrows independently of the text. On Windows, spacing adjusts as arrows grow to keep them clear of folder names and native dotted lines.
