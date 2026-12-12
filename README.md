@@ -28,6 +28,9 @@ macOS 构建采用本地临时签名，未经过 Apple 公证。
 | Drag Audio Segments | 关闭 | 在底部预览区标出独立区块。拖动区块可将该段作为原生选区放入编排视图。 |
 | Skip Segments Shorter Than | 1 s | 过滤较短的区块，等于阈值时保留。 |
 | Play from Segment Start on Click | 开启 | 单击区块从段首试听。关闭后使用原生点击位置。 |
+| Row height and text size... | 跟随 REAPER | 打开原生设置窗口，分别调整文件列表行高、文件列表文字大小和左侧栏文字大小。 |
+
+在 **Row height and text size...** 中，用 **−**、**+** 或直接输入整数预览效果。**File list row height**（文件列表行高）范围为 16–64，**File list text size**（文件列表文字大小）和 **Sidebar text size**（左侧栏文字大小）范围为 10–24。行高会自动为文字留出足够空间。每一项的 **Use Default** 都可单独恢复 REAPER 默认值。**OK** 保存设置，**Cancel** 放弃本次更改。隐藏 Waveform 列后这些设置仍然有效。
 
 两组时长互相独立，可选 100、200、300、400、500 ms 及 1 至 5 s。关闭主选项后，从属选项会置灰并保留设置。静音检测按所有声道逐帧检查，连续至少 5 ms 且幅度不超过 −90 dBFS 时才会形成静音区间。
 

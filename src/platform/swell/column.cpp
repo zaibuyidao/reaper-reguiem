@@ -1,5 +1,6 @@
 #include "views.hpp"
 #include "options.hpp"
+#include "sizes.hpp"
 #include "preview_io.hpp"
 #include "rows.hpp"
 #include "files.hpp"
@@ -152,11 +153,14 @@ HMENU menuItems(){
     add(h,"Drag Audio Segments",toggleSegmentsId);
     add(h,"Skip Segments Shorter Than",UINT_PTR(m),MF_POPUP);
     add(h,"Play from Segment Start on Click",toggleFromStartId);
+    add(h,nullptr,0,MF_SEPARATOR);
+    add(h,"Row height and text size...",sizesId);
     checks(h);
     return h;
 }
 bool action(unsigned id) {
-    if(id==toggleWaveformId){hidden=!hidden;save("Hidden",hidden);ensureColumn();}
+    if(id==sizesId){sizes::show(explorer);lastRows={};}
+    else if(id==toggleWaveformId){hidden=!hidden;save("Hidden",hidden);ensureColumn();}
     else if(id==toggleSilenceId){skip=!skip;save("SkipSilence",skip);audition::setSkipSilence(skip);}
     else if(id==toggleSegmentsId){segments=!segments;save("DragAudioSegments",segments);}
     else if(id==toggleFromStartId && segments){fromHead=!fromHead;save("PlayFromSegmentStart",fromHead);}
@@ -207,6 +211,16 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         if(!l && action(LOWORD(w)))return 0;
         audition::observeCommand(h,LOWORD(w));
     }
+#ifdef __linux__
+    if(msg==WM_NOTIFY && l && sizes::paintFont()) {
+        auto cd=(NMLVCUSTOMDRAW*)l;
+        if(cd->nmcd.hdr.hwndFrom==list && cd->nmcd.hdr.code==NM_CUSTOMDRAW && cd->nmcd.hdc) {
+            auto result=next(h,msg,w,l);
+            SelectObject(cd->nmcd.hdc,sizes::paintFont());
+            return result;
+        }
+    }
+#endif
     if(msg==WM_NOTIFY && l && column>=0) {
         auto hdr=(NMHDR*)l;
         if(hdr->hwndFrom==list) {
@@ -293,6 +307,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    sizes::detach();
     restore(wave,waveProc,preview);
     restore(explorer,parentProc,parent);
     removeViews();
@@ -339,6 +354,7 @@ void attach() {
     installViews(list,wave);
     addMenu();
     ensureColumn();
+    sizes::attach(e,list);
 }
 void update(){
     if(paused || changing)return;
@@ -410,6 +426,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
+    sizes::init(read,write);
     hidden=*setting("Hidden")=='1';skip=*setting("SkipSilence")!='0';
     segments=*setting("DragAudioSegments")=='1';
     fromHead=*setting("PlayFromSegmentStart")!='0';

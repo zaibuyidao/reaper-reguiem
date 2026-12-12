@@ -14,4 +14,5 @@ constexpr SegmentMinimum minima[]={
 constexpr unsigned defaultMinimum=5;
 constexpr unsigned toggleFromStartId=firstMinimumId+std::size(minima);
 constexpr unsigned firstGapId=toggleFromStartId+1;
+constexpr unsigned sizesId=firstGapId+std::size(minima)+1;
 }

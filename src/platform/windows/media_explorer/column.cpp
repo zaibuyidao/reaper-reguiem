@@ -5,6 +5,7 @@
 #include "audition.hpp"
 #include "peaks.hpp"
 #include "options.hpp"
+#include "sizes.hpp"
 #include "module.hpp"
 #include "rows.hpp"
 #include "preview_segments.hpp"
@@ -232,7 +233,7 @@ bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
-           id==toggleFromStartId || isMinimumCommand(id) || isGapCommand(id);
+           id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -299,7 +300,8 @@ bool appendRequiemItems(HMENU menu) {
         AppendMenuW(menu,MF_STRING|(dragSegments?MF_CHECKED:MF_UNCHECKED)|
             (segmentDropReady?MF_ENABLED:MF_GRAYED),toggleSegmentsId,dragSegmentsTitle);
     if(ok) updateMinimumMenu(menu);
-    return ok;
+    return ok && AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
+        AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
 }
 
 int waveformMenuPosition() {
@@ -537,6 +539,12 @@ void draw(HDC dc,int row,const RECT& r,COLORREF text) {
     RestoreDC(dc,saved);
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==WM_DESTROY) sizes::detach();
+    if(m==WM_COMMAND && w==sizesId && !l) {
+        sizes::show(h);
+        dirty=true;
+        return 0;
+    }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) removeColumn();
     if(m==WM_INITMENUPOPUP && w) {
         const auto opening=reinterpret_cast<HMENU>(w);
@@ -617,10 +625,10 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         // until a list mutation or refresh tells us which rows actually changed.
         refreshPending=true;
     }
-    if (m==WM_NOTIFY && l && waveColumn>=0 && !changing) {
+    if (m==WM_NOTIFY && l && (waveColumn>=0 || sizes::paintFont()) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==list) {
-            if(hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA) {
+            if(waveColumn>=0 && (hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA)) {
                 auto* info=reinterpret_cast<NMLVDISPINFOW*>(l);
                 if(info->item.iSubItem==waveColumn) {
                     if((info->item.mask&LVIF_TEXT) && info->item.pszText && info->item.cchTextMax>0) {
@@ -630,18 +638,22 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
                     return 0;
                 }
             }
-            if (hdr->code==LVN_COLUMNCLICK && reinterpret_cast<NMLISTVIEW*>(l)->iSubItem==waveColumn) return 0;
+            if (waveColumn>=0 && hdr->code==LVN_COLUMNCLICK && reinterpret_cast<NMLISTVIEW*>(l)->iSubItem==waveColumn) return 0;
             if (hdr->code==NM_CUSTOMDRAW) {
                 auto* cd=reinterpret_cast<NMLVCUSTOMDRAW*>(l);
                 const auto stage=cd->nmcd.dwDrawStage;
                 const auto answer=DefSubclassProc(h,m,w,l);
+                if(stage==CDDS_ITEMPREPAINT && sizes::paintFont()) {
+                    SelectObject(cd->nmcd.hdc,sizes::paintFont());
+                    return answer|CDRF_NEWFONT;
+                }
                 if(stage==CDDS_PREPAINT) {
                     // The list can paint newly exposed rows before the host
                     // timer runs. Bind them here and rasterize from RAM in draw().
-                    bindRows();
-                    return answer|CDRF_NOTIFYPOSTPAINT;
+                    if(waveColumn>=0)bindRows();
+                    return answer|(waveColumn>=0?CDRF_NOTIFYPOSTPAINT:0)|(sizes::paintFont()?CDRF_NOTIFYITEMDRAW:0);
                 }
-                if(stage==CDDS_POSTPAINT) {
+                if(stage==CDDS_POSTPAINT && waveColumn>=0) {
                     auto fg=listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT);
                     if(!(GetWindowLongPtrW(list,GWL_STYLE)&LVS_OWNERDRAWFIXED)) {
                         RECT clip{}; GetClipBox(cd->nmcd.hdc,&clip);
@@ -759,6 +771,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
+    sizes::detach();
     preview_segments::update(nullptr,false);
     clearExplorerPopup();
     removeWaveformMenu();
@@ -780,6 +793,7 @@ void service() {
         explorer=root; list=view;
         if(!SetWindowSubclass(root,parentProc,hookId,0) || !SetWindowSubclass(view,listProc,hookId,0)) { detach(); return; }
         resolver.reset(root,view,resourcePath.c_str(),toggleState);
+        sizes::attach(root,view);
     }
     if(!list) return;
     attachWaveformMenu();
@@ -842,6 +856,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     toggleState=reinterpret_cast<requiem::RowResolver::ToggleState>(info->GetFunc("GetToggleCommandStateEx"));
     getSetting=reinterpret_cast<decltype(getSetting)>(info->GetFunc("GetExtState"));
     setSetting=reinterpret_cast<decltype(setSetting)>(info->GetFunc("SetExtState"));
+    sizes::init(getSetting,setSetting);
     getThemeColor=reinterpret_cast<decltype(getThemeColor)>(info->GetFunc("GetThemeColor"));
     const char* hidden=getSetting?getSetting(settingsSection,"Hidden"):nullptr;
     columnHidden=hidden && *hidden=='1';
