@@ -43,8 +43,7 @@ Picture decode(const std::vector<unsigned char>& bytes) {
     }
     return result;
 }
-void paint(HDC dc,const Image& image,RECT bounds,int header) {
-    auto r=fitCell(bounds,image.w,image.h);
+void paint(HDC dc,const Image& image,RECT r,int header) {
     int top=std::max(header,int(r.top));
     if(r.right<=r.left || r.bottom<=top)return;
     int skip=image.h*(top-r.top)/(r.bottom-r.top);

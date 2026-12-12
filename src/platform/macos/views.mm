@@ -2,6 +2,22 @@
 #include "views.hpp"
 #include "columns.hpp"
 
+void covers::paint(HDC,const Image& image,RECT r){
+    auto data=CGDataProviderCreateWithData(nullptr,image.pixels.data(),image.pixels.size()*4,nullptr);
+    auto space=CGColorSpaceCreateDeviceRGB();
+    auto cg=CGImageCreate(image.w,image.h,8,32,image.w*4,space,
+        kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst,data,nullptr,true,kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);CGDataProviderRelease(data);
+    if(!cg)return;
+    auto ctx=NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx,r.left,r.bottom);
+    CGContextScaleCTM(ctx,1,-1);
+    CGContextDrawImage(ctx,CGRectMake(0,0,r.right-r.left,r.bottom-r.top),cg);
+    CGContextRestoreGState(ctx);
+    CGImageRelease(cg);
+}
+
 @interface RequiemWaveView : NSView
 @property(nonatomic) BOOL preview;
 @end
@@ -40,19 +56,7 @@
         auto r=covers::fitCell(item.rect,image.w,image.h);
         auto dest=NSMakeRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
         if(!NSIntersectsRect(dirty,dest))continue;
-        auto data=CGDataProviderCreateWithData(nullptr,image.pixels.data(),image.pixels.size()*4,nullptr);
-        auto space=CGColorSpaceCreateDeviceRGB();
-        auto cg=CGImageCreate(image.w,image.h,8,32,image.w*4,space,
-            kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst,data,nullptr,true,kCGRenderingIntentDefault);
-        CGColorSpaceRelease(space);CGDataProviderRelease(data);
-        if(!cg)continue;
-        auto ctx=NSGraphicsContext.currentContext.CGContext;
-        CGContextSaveGState(ctx);
-        CGContextTranslateCTM(ctx,r.left,r.bottom);
-        CGContextScaleCTM(ctx,1,-1);
-        CGContextDrawImage(ctx,CGRectMake(0,0,dest.size.width,dest.size.height),cg);
-        CGContextRestoreGState(ctx);
-        CGImageRelease(cg);
+        covers::paint(nullptr,image,r);
     }
     auto ink=[](int c){
         [[NSColor colorWithSRGBRed:GetRValue(c)/255. green:GetGValue(c)/255. blue:GetBValue(c)/255. alpha:1.] setFill];

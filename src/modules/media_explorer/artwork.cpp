@@ -36,6 +36,7 @@ struct Cache {
     std::mutex mutex;
     std::condition_variable wake;
     std::vector<std::wstring> wanted;
+    std::wstring previewPath;
     bool stop{},dirty{};
     uint64_t serial{};
     std::vector<unsigned char> lastBytes;
@@ -74,12 +75,17 @@ struct Cache {
         std::unique_lock lock(mutex);
         while(!stop) {
             auto now=Clock::now();
-            auto next=std::find_if(wanted.begin(),wanted.end(),[&](const auto& path){
+            auto due=[&](const auto& path){
                 auto it=entries.find(path);
                 return it==entries.end() || now-it->second.checked>std::chrono::seconds(5);
-            });
-            if(next==wanted.end()){wake.wait_for(lock,std::chrono::seconds(1));continue;}
-            auto path=*next;
+            };
+            std::wstring path;
+            if(!previewPath.empty() && due(previewPath))path=previewPath;
+            else {
+                auto next=std::find_if(wanted.begin(),wanted.end(),due);
+                if(next==wanted.end()){wake.wait_for(lock,std::chrono::seconds(1));continue;}
+                path=*next;
+            }
             auto prior=entries[path];
             lock.unlock();
             Stamp stamp;
@@ -97,7 +103,7 @@ struct Cache {
             if(entries.size()>1024){
                 auto victim=entries.end();
                 for(auto it=entries.begin();it!=entries.end();++it)
-                    if((victim==entries.end() || it->second.lastUse<victim->second.lastUse) &&
+                    if(it->first!=previewPath && (victim==entries.end() || it->second.lastUse<victim->second.lastUse) &&
                        std::find(wanted.begin(),wanted.end(),it->first)==wanted.end())victim=it;
                 if(victim!=entries.end())entries.erase(victim);
             }
@@ -105,19 +111,27 @@ struct Cache {
     }
 };
 std::unique_ptr<Cache> cache;
+bool ready(bool needed){
+    if(!cache && needed && openSource && destroySource)cache=std::make_unique<Cache>();
+    return bool(cache);
+}
 }
 void init(void* (*get)(const char*)) {
     openSource=reinterpret_cast<decltype(openSource)>(get("PCM_Source_CreateFromFileEx"));
     destroySource=reinterpret_cast<decltype(destroySource)>(get("PCM_Source_Destroy"));
 }
 void visible(const std::vector<std::wstring>& paths) {
-    if(!cache) {
-        if(paths.empty() || !openSource || !destroySource)return;
-        cache=std::make_unique<Cache>();
-    }
+    if(!ready(!paths.empty()))return;
     std::lock_guard lock(cache->mutex);
     if(cache->wanted==paths)return;
     cache->wanted=paths;
+    cache->wake.notify_one();
+}
+void preview(const std::wstring& path) {
+    if(!ready(!path.empty()))return;
+    std::lock_guard lock(cache->mutex);
+    if(cache->previewPath==path)return;
+    cache->previewPath=path;
     cache->wake.notify_one();
 }
 Picture find(const std::wstring& path) {

@@ -6,7 +6,7 @@ Requiem is a native REAPER extension for browsing, previewing, and arranging aud
 
 ## Core features
 
-- View waveforms and embedded cover art in the file list.
+- View waveforms and embedded cover art in the file list and preview pane.
 - Skip silence during preview and drag individual audio segments into the arrange view.
 - Adjust the file list row height and the text size of the file list and sidebar.
 

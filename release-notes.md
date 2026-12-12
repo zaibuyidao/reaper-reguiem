@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.5
+
+- Enable **Requiem → Show Artwork in Preview** to display embedded cover art beside the preview waveform. The option is off by default and works independently of the Artwork column. Covers scale proportionally within a 130 px wide area. Files without covers keep the full waveform width.
+
 ## 0.0.4
 
 - Enable **Artwork** in **Show/hide column** or choose **Requiem → Show Artwork Column**. The column starts hidden and is 48 px wide by default. Embedded covers keep their aspect ratio, with at least 1 px between rows. Files without covers leave the cell blank.

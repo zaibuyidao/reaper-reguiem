@@ -1,5 +1,9 @@
 # Requiem 更新日志
 
+## 0.0.5
+
+- 新增 **Requiem → Show Artwork in Preview**（在预览区显示封面），默认关闭，独立于文件列表的 Artwork 列。开启后，内嵌封面在底部试听波形左侧的 130 px 宽区域内等比缩放。无封面时，波形仍占满可用宽度。
+
 ## 0.0.4
 
 - 新增 **Artwork** 封面列，默认隐藏，初始宽度为 48 px。可在表头右键菜单 **Show/hide column** 中勾选，或选择 **Requiem → Show Artwork Column**。内嵌封面等比缩放，相邻行的图片至少间隔 1 px，无图时留空。

@@ -37,8 +37,7 @@ Picture decode(const std::vector<unsigned char>& bytes) {
     image->opaque=std::all_of(image->pixels.begin(),image->pixels.end(),[](uint32_t p){return p>>24==255;});
     return image;
 }
-void paint(HDC dc,const Image& image,RECT bounds) {
-    auto r=fitCell(bounds,image.w,image.h);
+void paint(HDC dc,const Image& image,RECT r) {
     if(!RectVisible(dc,&r))return;
     BITMAPINFO info{};
     auto& h=info.bmiHeader;

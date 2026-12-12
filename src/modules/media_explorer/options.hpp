@@ -17,4 +17,6 @@ constexpr unsigned firstGapId=toggleFromStartId+1;
 constexpr unsigned sizesId=firstGapId+std::size(minima)+1;
 constexpr unsigned toggleArtworkId=sizesId+1;
 constexpr unsigned sortArtworkId=sizesId+2;
+constexpr unsigned previewArtworkId=sortArtworkId+1;
+constexpr char previewArtworkKey[]="ShowArtworkInPreview";
 }

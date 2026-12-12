@@ -33,7 +33,15 @@ Requiem loads covers for visible rows as you scroll and reuses recently cached t
 
 Click the **Artwork** header or choose **Sort column → Artwork** to sort using REAPER’s **Image** metadata. Click the header again to reverse the order. The first sort in a folder may take longer while REAPER reads missing metadata.
 
-## Preview and silence skipping
+## Preview pane
+
+### Artwork
+
+Enable **Requiem → Show Artwork in Preview** to show the current file’s embedded cover to the left of the preview waveform. This setting is off by default, works independently of the Artwork column, and persists across sessions.
+
+The cover fits within a 130 px wide area and the height of the preview pane, preserving its aspect ratio. If the file has no cover or you turn this option off, the waveform uses the full width.
+
+### Silence skipping
 
 **Skip Silence During Preview** is on by default. It skips silence at the beginning of a file and between sounds, even when the Waveform column is hidden.
 

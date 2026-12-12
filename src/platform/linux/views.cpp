@@ -73,7 +73,7 @@ void draw(HWND h,bool preview) {
     for(auto& item:d.pictures) {
         auto r=item.rect;
         if(r.bottom>header && r.top<bounds.bottom && r.right>0 && r.left<bounds.right)
-            covers::paint(dc,*item.image,r,header);
+            covers::paint(dc,*item.image,covers::fitCell(r,item.image->w,item.image->h),header);
     }
     for(auto& cell:d.cells) {
         auto r=cell.rect;

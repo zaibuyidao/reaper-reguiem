@@ -18,12 +18,13 @@ using Picture=std::shared_ptr<const Image>;
 constexpr int edge=128;
 Picture decode(const std::vector<unsigned char>& bytes);
 #ifdef __linux__
-void paint(HDC dc,const Image& image,RECT bounds,int header);
-#elif defined(_WIN32)
-void paint(HDC dc,const Image& image,RECT bounds);
+void paint(HDC dc,const Image& image,RECT dest,int header=0);
+#else
+void paint(HDC dc,const Image& image,RECT dest);
 #endif
 void init(void* (*get)(const char*));
 void visible(const std::vector<std::wstring>& paths);
+void preview(const std::wstring& path);
 Picture find(const std::wstring& path);
 bool changed();
 void shutdown();
