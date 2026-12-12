@@ -2,6 +2,8 @@
 #include "artwork.hpp"
 #ifdef _WIN32
 #include <commctrl.h>
+#elif defined(__linux__)
+#include <array>
 #endif
 
 namespace media::preview_artwork {
@@ -16,7 +18,35 @@ void draw(HWND h,HDC dc){
     if(!dc || !picture)return;
     RECT r{};
     GetClientRect(h,&r);
+    // Alpha blending needs a fresh background on every paint. The pixels
+    // behind this child can still contain the waveform or the last cover.
+#ifdef _WIN32
+    if(!picture->opaque){
+        auto state=SaveDC(dc);
+        auto brush=reinterpret_cast<HBRUSH>(SendMessageW(GetParent(h),WM_CTLCOLORSTATIC,WPARAM(dc),LPARAM(h)));
+        if(!brush || brush==GetStockObject(NULL_BRUSH))brush=GetSysColorBrush(COLOR_3DFACE);
+        FillRect(dc,&r,brush);
+        if(state)RestoreDC(dc,state);
+    }
+#elif defined(__APPLE__)
+    SWELL_FillDialogBackground(dc,&r,0);
+#endif
+#ifdef __linux__
+    // SWELL's StretchBltFromMem copies RGB without blending alpha. Composite
+    // the premultiplied thumbnail without changing the shared list image.
+    const int bg=backgroundColor();
+    std::array<uint32_t,covers::edge*covers::edge> pixels;
+    for(size_t i=0;i<picture->pixels.size();++i){
+        auto pixel=picture->pixels[i];
+        auto inverse=255-(pixel>>24);
+        auto blend=[inverse](unsigned channel){return (channel*inverse+127)/255;};
+        pixels[i]=(pixel|0xff000000u)+(blend(GetRValue(bg))<<16)+
+                  (blend(GetGValue(bg))<<8)+blend(GetBValue(bg));
+    }
+    StretchBltFromMem(dc,0,0,r.right,r.bottom,pixels.data(),picture->w,picture->h,picture->w);
+#else
     covers::paint(dc,*picture,r);
+#endif
 }
 
 #ifdef _WIN32

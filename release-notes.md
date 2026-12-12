@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.7
+
+- Fixed transparent cover art in the preview pane. Transparent areas now show the current theme’s background, even after switching files or turning on **Show artwork in preview**.
+
 ## 0.0.6
 
 - **Requiem → Show preview file path** is on by default. The current file’s path appears to the right of **Channels**. Click a folder name to open it in Media Explorer. The path stays right-aligned and shortens from the left when space is limited.

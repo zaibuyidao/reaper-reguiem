@@ -460,6 +460,12 @@ void update(){
     if(covers::changed() || ((peaks.tick() || changed) && column>=0))repaint(true,false);
 }
 }
+#ifdef __linux__
+int preview_artwork::backgroundColor(){
+    int bg=theme?theme("col_main_bg",0):-1;
+    return bg==-1?GetSysColor(COLOR_3DFACE):bg&0xffffff;
+}
+#endif
 bool extendHeaderMenu(HMENU root){
     if(!explorer || !root)return false;
     bool header=false;
