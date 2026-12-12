@@ -109,7 +109,24 @@ fs::path databaseFile(const std::wstring& resource, const std::wstring& location
         if (!result.empty() && result!=candidate) return {};
         result=std::move(candidate);
     }
-    return result;
+    if (!result.empty()) return result;
+
+    // Media Explorer can open a copied database without a shortcut. In that
+    // case its location is "DB: <filename without extension>".
+    constexpr std::wstring_view prefix=L"DB: ";
+    constexpr std::wstring_view extension=L".ReaperFileList";
+    std::wstring name=location;
+    if (equal(std::wstring_view(location).substr(0,prefix.size()),prefix)) {
+        name.erase(0,prefix.size());
+        if (name.empty() || name==L"." || name==L"..") return {};
+        name+=extension;
+    } else if (name.size()<=extension.size() ||
+               !equal(std::wstring_view(name).substr(name.size()-extension.size()),extension)) {
+        return {};
+    }
+    // Only probe a single filename directly under MediaDB, never a path.
+    if (name.find_first_of(L"/\\:")!=name.npos || !usable(name)) return {};
+    return nativePath(resource)/"MediaDB"/nativePath(name);
 }
 template<typename Cancel>
 std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {

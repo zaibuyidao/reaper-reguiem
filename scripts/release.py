@@ -14,6 +14,19 @@ args = parser.parse_args()
 version = re.search(r'project\s*\(\s*Requiem\s+VERSION\s+(\d+\.\d+\.\d+)\s+LANGUAGES',
                     (root / 'CMakeLists.txt').read_text()).group(1)
 tag = 'v' + version
+
+
+def version_notes(filename):
+    text = (root / filename).read_text(encoding='utf-8')
+    sections = re.findall(rf'^## {re.escape(version)}[ \t]*\n(.*?)(?=^## |\Z)',
+                          text, flags=re.MULTILINE | re.DOTALL)
+    if len(sections) != 1 or not sections[0].strip():
+        raise SystemExit(f'Expected one non-empty "## {version}" section in {filename}')
+    return sections[0].strip()
+
+
+notes = (f"## English\n\n{version_notes('release-notes.md')}\n\n"
+         f"## 简体中文\n\n{version_notes('release-notes.zh-CN.md')}\n")
 targets = {'aarch64.so': 183, 'x86_64.so': 62, 'arm64.dylib': 0x100000c,
            'x86_64.dylib': 0x1000007, 'x64.dll': 0x8664}
 assets = []
@@ -32,6 +45,7 @@ for suffix, arch in targets.items():
     assets.append(path)
     print(hashlib.sha256(data).hexdigest(), path.name)
 print('Requiem', tag)
+print(notes)
 if args.publish:
     import os
     sha = os.environ['GITHUB_SHA']
@@ -41,5 +55,6 @@ if args.publish:
         print('Existing release preserved. Bump the CMake version to publish a new build.')
     else:
         subprocess.run(['gh', 'release', 'create', tag, '--target', sha, '--draft',
-                        '--title', 'Requiem ' + version, '--generate-notes', *assets], check=True)
+                        '--title', 'Requiem ' + version, '--notes-file', '-', *assets],
+                       input=notes, encoding='utf-8', check=True)
         subprocess.run(['gh', 'release', 'edit', tag, '--draft=false'], check=True)
