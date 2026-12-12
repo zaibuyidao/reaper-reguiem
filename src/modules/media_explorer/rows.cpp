@@ -1,0 +1,253 @@
+#include "rows.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace requiem {
+namespace {
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+}}
+#include "row_io.hpp"
+namespace requiem { namespace {
+// Database keys use the original spelling returned by the host; hashing is only a lookup
+// accelerator. Every candidate is checked against the full visible component suffix.
+std::uint64_t leafHash(std::wstring_view s) {
+    std::uint64_t h=14695981039346656037ULL;
+    for (auto c:s) { if (c>=L'a' && c<=L'z') c-=32; h^=static_cast<unsigned>(c); h*=1099511628211ULL; }
+    return h;
+}
+constexpr std::uint32_t unknownLayout=1u<<31;
+struct Record { std::uint64_t hash; std::uint32_t offset, length; };
+struct Index {
+    std::string names;
+    std::vector<Record> entries;
+    std::wstring lookup(std::wstring_view visible) const {
+        auto i=visible.find_last_of(wchar_t(sep));
+        auto hash=leafHash(visible.substr(i == visible.npos ? 0 : i+1));
+        auto it=std::lower_bound(entries.begin(),entries.end(),hash,
+            [](const Record& entry, std::uint64_t key){return entry.hash < key;});
+        std::wstring found;
+        for (;it!=entries.end() && it->hash==hash;++it) {
+            auto candidate=wide(std::string_view(names).substr(it->offset,it->length & ~unknownLayout));
+            if (candidate.size()<visible.size()) continue;
+            auto start=candidate.size()-visible.size();
+            if (start && candidate[start-1]!=wchar_t(sep)) continue;
+            if (!equal(std::wstring_view(candidate).substr(start),visible)) continue;
+            if (it->length & unknownLayout) return {};
+            if (!found.empty() && !equal(found,candidate)) return {};
+            found=std::move(candidate);
+        }
+        return found;
+    }
+};
+std::string token(std::string_view line,std::string_view* tail=nullptr) {
+    size_t start=line.find_first_not_of(" \t");
+    if (start==line.npos) return {};
+    char quote=line[start];
+    bool quoted=quote=='"' || quote=='\'' || quote=='`';
+    if (quoted) ++start;
+    size_t end=quoted ? line.find(quote,start) : line.find_first_of(" \t\r\n",start);
+    if (quoted && end==line.npos) return {};
+    if (tail) *tail=end==line.npos ? std::string_view{} : line.substr(end+(quoted?1:0));
+    std::string value(line.substr(start,end==line.npos ? line.npos : end-start));
+    slashes(value);
+    return value;
+}
+// Only plain file records are mapped to whole-file peaks. The two reserved fields must
+// match the verified native layout; BWF start time is separate DATA metadata.
+bool plainFile(std::string_view tail) {
+    std::array<std::string_view,4> fields{};
+    unsigned count=0;
+    while (true) {
+        size_t i=tail.find_first_not_of(" \t\r\n");
+        if (i==tail.npos) break;
+        tail.remove_prefix(i);
+        size_t end=tail.find_first_of(" \t\r\n");
+        if(count>=fields.size())return false;
+        auto field=tail.substr(0,end);
+        if(field.empty() || field.find_first_not_of("0123456789")!=field.npos)return false;
+        fields[count++]=field;
+        if(end==tail.npos)break;
+        tail.remove_prefix(end);
+    }
+    return (count==3 || count==4) && fields[1]=="0" && (count==3 || fields[3]=="0");
+}
+fs::path databaseFile(const std::wstring& resource, const std::wstring& location) {
+    std::ifstream ini(nativePath(resource)/"reaper.ini",std::ios::binary);
+    std::map<std::string,std::string> slots,labels;
+    bool inSection=false;
+    for (std::string line;std::getline(ini,line);) {
+        if (!line.empty() && line.back()=='\r') line.pop_back();
+        if (line.size()>=3 && line.compare(0,3,"\xef\xbb\xbf")==0) line.erase(0,3);
+        if (!line.empty() && line.front()=='[') { inSection=line=="[reaper_explorer]"; continue; }
+        if (!inSection || line.compare(0,8,"Shortcut")!=0) continue;
+        auto eq=line.find('=');
+        size_t pos=line.size()>8 && line[8]=='T' ? 9 : 8;
+        if (eq==line.npos || pos>=eq || line.find_first_not_of("0123456789",pos)!=eq) continue;
+        (pos==9?labels:slots)[line.substr(pos,eq-pos)]=line.substr(eq+1);
+    }
+    fs::path result;
+    for (auto& slot:slots) {
+        fs::path name=nativePath(wide(slot.second));
+        if (name.has_parent_path() || !equal(widePath(name.extension()),L".ReaperFileList")) continue;
+        auto label=labels.find(slot.first);
+        if (!equal(widePath(name),location) && (label==labels.end() || !equal(wide(label->second),location))) continue;
+        auto candidate=nativePath(resource)/"MediaDB"/name;
+        if (!result.empty() && result!=candidate) return {};
+        result=std::move(candidate);
+    }
+    return result;
+}
+template<typename Cancel>
+std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
+    std::ifstream stream(file,std::ios::binary);
+    if (!stream) return {};
+    auto idx=std::make_shared<Index>();
+    std::string base;
+    std::uint64_t n=0;
+    for (std::string line;std::getline(stream,line);) {
+        if ((++n % 256)==0 && cancelled()) return {};
+        if (line.compare(0,5,"PATH ")==0) { base=token(std::string_view(line).substr(5));continue; }
+        if (line.compare(0,5,"FILE ")!=0) continue;
+        std::string_view fields;
+        auto name=token(std::string_view(line).substr(5),&fields);
+        if (name.empty()) continue;
+        if (!absolute(std::string_view(name))) {
+            if (!absolute(std::string_view(base)) || name[0]==sep) continue;
+            name=base+(base.back()==sep?"":std::string(1,sep))+name;
+        }
+        if (idx->names.size()+name.size()>192ULL*1024*1024 || idx->entries.size()>=2000000) return {};
+        auto pos=name.find_last_of(sep);
+        auto leaf=wide(std::string_view(name).substr(pos==name.npos ? 0 : pos+1));
+        if (leaf.empty()) continue;
+        auto bytes=static_cast<std::uint32_t>(name.size());
+        if(!plainFile(fields)) bytes|=unknownLayout;
+        idx->entries.push_back({leafHash(leaf),static_cast<std::uint32_t>(idx->names.size()),bytes});
+        idx->names.append(name);
+    }
+    if (!stream.eof() || cancelled()) return {};
+    std::sort(idx->entries.begin(),idx->entries.end(),[](const Record& a,const Record& b){return a.hash<b.hash;});
+    return idx;
+}
+} // namespace
+
+struct RowResolver::Impl {
+    HWND explorer{},list{};
+    RowResolver::ToggleState toggle{};
+    std::wstring resource,location,query;
+    int recursive{-1},leading{-1};
+    std::atomic<std::uint64_t> revision{0};
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool stopping=false;
+    std::wstring wantResource,wantLocation;
+    std::shared_ptr<const Index> ready,active;
+    std::uint64_t published{},consumed{};
+    std::thread worker;
+    Impl():worker([this]{run();}) {}
+    ~Impl() {
+        {std::lock_guard lock(mutex);stopping=true;++revision;}
+        changed.notify_one();
+        if (worker.joinable()) worker.join();
+    }
+    void request() {
+        {std::lock_guard lock(mutex);
+         ++revision; wantResource=resource; wantLocation=absolute(std::wstring_view(location)) ? L"" : location;
+         ready.reset(); ++published; active.reset();}
+        changed.notify_one();
+    }
+    void run() {
+        std::uint64_t current=0;
+        fs::path lastFile;
+        fs::file_time_type stamp{};
+        std::uintmax_t bytes=0;
+        for (;;) {
+            std::unique_lock lock(mutex);
+            if (wantLocation.empty()) changed.wait(lock,[&]{return stopping || current!=revision;});
+            else changed.wait_for(lock,2s,[&]{return stopping || current!=revision;});
+            if (stopping) return;
+            bool moved=current!=revision;
+            current=revision;
+            auto loc=wantLocation,dir=wantResource;
+            lock.unlock();
+            if (moved) lastFile.clear();
+            if (loc.empty()) continue;
+            try {
+                auto file=databaseFile(dir,loc);
+                std::error_code ec;
+                auto mtime=fs::last_write_time(file,ec);
+                if (ec) file.clear();
+                auto size=file.empty()?0:fs::file_size(file,ec);
+                if (!moved && file==lastFile && mtime==stamp && size==bytes) continue;
+                // Do not serve a pre-refresh snapshot while a modified database is being re-read.
+                {std::lock_guard guard(mutex); if(current==revision){ready.reset();++published;}}
+                auto result=file.empty()?nullptr:readIndex(file,[&]{return current!=revision;});
+                if (!file.empty() && (fs::last_write_time(file,ec)!=mtime || ec || fs::file_size(file,ec)!=size || ec)) continue;
+                std::lock_guard guard(mutex);
+                if (current!=revision) continue;
+                ready=std::move(result);++published; lastFile=file;stamp=mtime;bytes=size;
+            } catch (...) { std::lock_guard guard(mutex); if(current==revision){ready.reset();++published;} }
+        }
+    }
+};
+RowResolver::RowResolver()=default;
+RowResolver::~RowResolver()=default;
+void RowResolver::shutdown() { impl_.reset(); }
+void RowResolver::reset(HWND explorer,HWND list,const wchar_t* resource,ToggleState toggle) {
+    if (!impl_) {
+        if (!explorer || !list) return;
+        impl_=std::make_unique<Impl>();
+    }
+    auto& x=*impl_;x.explorer=explorer;x.list=list;x.resource=resource?resource:L"";x.toggle=toggle;
+    x.location.clear();x.query.clear();x.request();
+}
+bool RowResolver::refresh() {
+    if (!impl_) return false;
+    auto& x=*impl_;
+    auto location=title(GetDlgItem(x.explorer,1002));slashes(location);
+    auto query=title(GetDlgItem(x.explorer,1015));
+    int recursive=x.toggle?x.toggle(32063,42019):-1;
+    int leading=x.toggle?x.toggle(32063,42134):-1;
+    bool moved=x.location!=location;
+    bool changed=moved || query!=x.query || recursive!=x.recursive || leading!=x.leading;
+    x.query=std::move(query);x.recursive=recursive;x.leading=leading;
+    if (moved) {x.location=std::move(location);x.request();}
+    {std::lock_guard lock(x.mutex);
+     if (x.consumed!=x.published) {x.consumed=x.published;x.active=x.ready;changed=true;}}
+    return changed;
+}
+std::wstring RowResolver::path(int row) const {
+    if (!impl_) return {};
+    auto& x=*impl_;
+    if (row<0 || !x.list) return {};
+    auto name=cell(x.list,row,0);
+    auto type=cell(x.list,row,3);
+    slashes(name);
+    if (!usable(name) || type.empty() || type.size()>16 ||
+        type.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=type.npos) return {};
+    auto ext=L"."+type;
+    if (name.size()<=ext.size() || !equal(std::wstring_view(name).substr(name.size()-ext.size()),ext))
+        name+=ext;
+    if (!absolute(std::wstring_view(x.location)))
+        return x.active ? x.active->lookup(name) : std::wstring{};
+    if (absolute(std::wstring_view(name))) return name;
+    if (name.front()==wchar_t(sep)) return {};
+    // Folder search without leading paths can hide a parent directory. Never guess between
+    // a direct child and a same-name match in another folder.
+    if (!x.query.empty() && x.recursive!=0 && x.leading!=1 && name.find(wchar_t(sep))==name.npos) return {};
+    return x.location+(x.location.back()==wchar_t(sep)?L"":std::wstring(1,sep))+name;
+}
+} // namespace requiem

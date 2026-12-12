@@ -1,0 +1,4 @@
+* text=auto
+vendor/** -text
+*.sh text eol=lf
+*.png binary

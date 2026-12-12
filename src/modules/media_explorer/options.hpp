@@ -1,0 +1,17 @@
+#pragma once
+#include <iterator>
+namespace media {
+constexpr unsigned toggleWaveformId = 0xe741;
+constexpr unsigned toggleSilenceId = 0xe742;
+constexpr unsigned toggleSegmentsId = 0xe743;
+constexpr unsigned firstMinimumId = 0xe744;
+struct SegmentMinimum { int ms; const wchar_t* label; };
+constexpr SegmentMinimum minima[]={
+    {100,L"100 ms"},{200,L"200 ms"},{300,L"300 ms"},{400,L"400 ms"},{500,L"500 ms"},
+    {1000,L"1 s"},{2000,L"2 s"},
+    {3000,L"3 s"},{4000,L"4 s"},{5000,L"5 s"}
+};
+constexpr unsigned defaultMinimum=5;
+constexpr unsigned toggleFromStartId=firstMinimumId+std::size(minima);
+constexpr unsigned firstGapId=toggleFromStartId+1;
+}

@@ -1,0 +1,428 @@
+#include "views.hpp"
+#include "options.hpp"
+#include "preview_io.hpp"
+#include "rows.hpp"
+#include "files.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+
+namespace media {
+namespace {
+using namespace std::chrono_literals;
+using Clock=std::chrono::steady_clock;
+HWND explorer{}, list{}, wave{};
+WNDPROC parentProc{},waveProc{};
+HMENU bar{},popup{};
+int column=-1;
+const char* (*read)(const char*,const char*);
+void (*write)(const char*,const char*,const char*,bool);
+int (*theme)(const char*,int);
+int (*toggle)(int,int);
+std::wstring resources;
+bool hidden{},skip=true,segments{},fromHead=true,reversed{},paused{},changing{};
+unsigned gapIndex{},minIndex=defaultMinimum;
+requiem::RowResolver rows;
+requiem::PeakCache peaks;
+std::vector<std::pair<int,std::wstring>> visible;
+std::optional<audition::Cursor> cursor;
+std::wstring source;
+silence::Result analysis;
+std::optional<silence::Span> selected;
+struct Press { int x,y; WPARAM keys; };
+std::optional<Press> press;
+Clock::time_point scanned{},lastRows{};
+constexpr char title[]="Waveform";
+const char* setting(const char* key) { const char* v=read("Requiem",key);return v?v:""; }
+void save(const char* key,int value) {write("Requiem",key,std::to_string(value).c_str(),true);}
+int color(const char* key,int fallback) {
+    int c=theme?theme(key,0):-1;
+    return c<0?fallback:c;
+}
+int count(){return Header_GetItemCount(ListView_GetHeader(list));}
+bool ours() {
+    if(column<0 || column>=count()) return false;
+    char text[64]{};
+    LVCOLUMN col{}; col.mask=LVCF_TEXT;col.pszText=text;col.cchTextMax=64;
+    ListView_GetColumn(list,column,&col);
+    return !strcmp(text,title);
+}
+void remember() {
+    int width=ListView_GetColumnWidth(list,column);
+    if(width>=16 && width<=1600 && width!=atoi(setting("WidthDIP")))save("WidthDIP",width);
+    std::vector<int> order(count());
+    if(column<int(order.size()) && ListView_GetColumnOrderArray(list,int(order.size()),order.data()) &&
+       columnPosition(order,column)!=atoi(setting("DisplayOrder")))save("DisplayOrder",columnPosition(order,column));
+}
+void removeColumn(){
+    if(!list || !IsWindow(list))return;
+    if(ours()) {
+        remember();
+        int old=column;
+        column=-1;
+        ListView_DeleteColumn(list,old);
+        InvalidateRect(list,nullptr,FALSE);
+    }
+    column=-1;
+    visible.clear();
+    peaks.setVisible({});
+}
+void ensureColumn() {
+    if(changing)return;
+    changing=true;
+    if(hidden) {if(column>=0)removeColumn();}
+    else if(!ours()) {
+        column=-1;
+        int n=count();
+        if(n>=4 && n<512) {
+            std::vector<int> order(n+1);
+            if(ListView_GetColumnOrderArray(list,n,order.data())) {
+                int position=std::clamp(atoi(setting("DisplayOrder")),0,n);
+                columnOrder(order,position);
+                LVCOLUMN c{};
+                c.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_FMT;c.pszText=const_cast<char*>(title);
+                c.cx=atoi(setting("WidthDIP")); if(c.cx<16 || c.cx>1600)c.cx=144;
+                column=n;
+                ListView_InsertColumn(list,n,&c);
+                if(ours())ListView_SetColumnOrderArray(list,n+1,order.data());
+                else column=-1;
+                InvalidateRect(list,nullptr,FALSE);
+            }
+        }
+    }
+    changing=false;
+}
+void refreshRows() {
+    if(!ours())return;
+    rows.refresh();
+    int start=std::max(0,ListView_GetTopIndex(list)-2);
+    int end=std::min(ListView_GetItemCount(list),start+std::clamp(ListView_GetCountPerPage(list)+6,1,512));
+    std::vector<std::pair<int,std::wstring>> next;
+    std::vector<std::wstring> paths;
+    for(int i=start;i<end;i++){
+        auto path=rows.path(i);
+        if(path.empty())continue;
+        paths.push_back(path);
+        next.emplace_back(i,std::move(path));
+    }
+    if(next!=visible) {
+        visible=std::move(next);peaks.setVisible(paths);repaint(true,false);
+    }
+    remember();
+    lastRows=Clock::now();
+}
+void refreshSource() {
+    bool back=false;
+    auto path=audition::previewSource(explorer,back);
+    if(segments || skip)silence::setPreview(path);
+    auto result=segments?silence::find(path):nullptr;
+    if(path!=source || back!=reversed || result!=analysis) {
+        selected.reset(); press.reset(); source=path; reversed=back;
+        analysis=result;repaint(false,true);
+    }
+}
+void checks(HMENU menu) {
+    if(!menu)return;
+    auto check=[&](unsigned id,bool v){CheckMenuItem(menu,id,v?MF_CHECKED:MF_UNCHECKED);};
+    check(toggleWaveformId,!hidden);check(toggleSilenceId,skip);
+    check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
+    EnableMenuItem(menu,2,MF_BYPOSITION|(skip?MF_ENABLED:MF_GRAYED));
+    EnableMenuItem(menu,5,MF_BYPOSITION|(segments?MF_ENABLED:MF_GRAYED));
+    EnableMenuItem(menu,toggleFromStartId,segments?MF_ENABLED:MF_GRAYED);
+    for(unsigned i=0;i<=std::size(minima);++i) {
+        CheckMenuItem(GetSubMenu(menu,2),firstGapId+i,i==gapIndex?MF_CHECKED:MF_UNCHECKED);
+        if(i<std::size(minima))CheckMenuItem(GetSubMenu(menu,5),firstMinimumId+i,i==minIndex?MF_CHECKED:MF_UNCHECKED);
+    }
+}
+void add(HMENU h,const char* text,UINT_PTR id,int flags=MF_STRING) {
+    InsertMenu(h,GetMenuItemCount(h),MF_BYPOSITION|flags,id,text);
+}
+HMENU menuItems(){
+    HMENU h=CreatePopupMenu(),g=CreatePopupMenu(),m=CreatePopupMenu();
+    add(g,"Any Detected Silence",firstGapId);
+    for(unsigned i=0;i<std::size(minima);++i){
+        auto label=silence::utf8(minima[i].label);
+        add(g,label.c_str(),firstGapId+i+1);
+        add(m,label.c_str(),firstMinimumId+i);
+    }
+    add(h,"Show Waveform Column",toggleWaveformId);
+    add(h,"Skip Silence During Preview",toggleSilenceId);
+    add(h,"Minimum Silence to Skip",UINT_PTR(g),MF_POPUP);
+    add(h,nullptr,0,MF_SEPARATOR);
+    add(h,"Drag Audio Segments",toggleSegmentsId);
+    add(h,"Skip Segments Shorter Than",UINT_PTR(m),MF_POPUP);
+    add(h,"Play from Segment Start on Click",toggleFromStartId);
+    checks(h);
+    return h;
+}
+bool action(unsigned id) {
+    if(id==toggleWaveformId){hidden=!hidden;save("Hidden",hidden);ensureColumn();}
+    else if(id==toggleSilenceId){skip=!skip;save("SkipSilence",skip);audition::setSkipSilence(skip);}
+    else if(id==toggleSegmentsId){segments=!segments;save("DragAudioSegments",segments);}
+    else if(id==toggleFromStartId && segments){fromHead=!fromHead;save("PlayFromSegmentStart",fromHead);}
+    else if(segments && id>=firstMinimumId && id<toggleFromStartId){
+        minIndex=id-firstMinimumId;save("MinSegmentMs",minima[minIndex].ms);selected.reset();
+    } else if(skip && id>=firstGapId && id<=firstGapId+std::size(minima)){
+        gapIndex=id-firstGapId;int ms=gapIndex?minima[gapIndex-1].ms:0;
+        save("MinSilenceMs",ms);audition::setMinimumSilence(ms);
+    } else return false;
+    checks(popup);refreshSource();repaint(true,true);
+    return true;
+}
+void show(){
+    POINT pt{};GetCursorPos(&pt);
+    auto menu=menuItems();
+    int id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,explorer,nullptr);
+    DestroyMenu(menu);
+    if(explorer && id) action(id);
+}
+int optionsIndex(HMENU menu) {
+    for(int i=0;menu && i<GetMenuItemCount(menu);++i){
+        MENUITEMINFO mi{};char name[128]{};
+        mi.cbSize=sizeof(mi);mi.fMask=MIIM_TYPE;mi.dwTypeData=name;mi.cch=sizeof(name);
+        if(GetMenuItemInfo(menu,i,TRUE,&mi) && (!strcmp(name,"Options") || !strcmp(name,"&Options")))return i;
+    }
+    return -1;
+}
+void addMenu(){
+    // A docked pane shares REAPER's main window. Never modify that menu.
+    if(toggle(32063,40008)==1)return;
+    bar=GetMenu(explorer);
+    int index=optionsIndex(bar);
+    if(index<0) {bar=nullptr;return;}
+    popup=menuItems();
+    InsertMenu(bar,index+1,MF_BYPOSITION|MF_POPUP,UINT_PTR(popup),"&Requiem");
+    SWELL_SetMenuDestination(popup,explorer);
+    DrawMenuBar(explorer);
+}
+void restore(HWND hwnd,WNDPROC old,WNDPROC replacement){
+    if(old && hwnd && IsWindow(hwnd) && GetWindowLong(hwnd,GWL_WNDPROC)==LONG_PTR(replacement))
+        SetWindowLong(hwnd,GWL_WNDPROC,LONG_PTR(old));
+}
+void detach();
+LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
+    auto next=parentProc;
+    if(msg==WM_DESTROY){detach();return next(h,msg,w,l);}
+    if(msg==WM_COMMAND) {
+        if(!l && action(LOWORD(w)))return 0;
+        audition::observeCommand(h,LOWORD(w));
+    }
+    if(msg==WM_NOTIFY && l && column>=0) {
+        auto hdr=(NMHDR*)l;
+        if(hdr->hwndFrom==list) {
+            if(hdr->code==LVN_GETDISPINFO) {
+                auto& item=((NMLVDISPINFO*)l)->item;
+                if(item.iSubItem==column){
+                    if((item.mask&LVIF_TEXT) && item.pszText && item.cchTextMax>0)item.pszText[0]=0;
+                    return 0;
+                }
+            }
+            if(hdr->code==LVN_COLUMNCLICK && ((NMLISTVIEW*)l)->iSubItem==column){show();return 0;}
+        }
+    }
+    if(msg==WM_INITMENUPOPUP && popup && (HMENU(w)==popup ||
+        HMENU(w)==GetSubMenu(popup,2) || HMENU(w)==GetSubMenu(popup,5))){checks(popup);return 0;}
+    return next(h,msg,w,l);
+}
+bool commitSelection(silence::Span span){
+    auto stamp=silence::fileStamp(source);
+    if(!analysis || !stamp || !(analysis->stamp==*stamp))return false;
+    char a[128]{},b[128]{};
+    if(!GetDlgItemText(explorer,1455,a,sizeof(a)) || !GetDlgItemText(explorer,1456,b,sizeof(b)))return false;
+    auto set=[&](int id,double f){
+        char text[64]{};
+        auto ns=std::llround(f*analysis->seconds*1e9);
+        snprintf(text,sizeof(text),"%lld:%02lld.%09lld",ns/60000000000LL,ns/1000000000%60,ns%1000000000);
+        SetDlgItemText(explorer,id,text);
+    };
+    set(1455,reversed?1-span.end:span.begin);
+    set(1456,reversed?1-span.begin:span.end);
+    editsChanged(explorer);
+    SendMessage(explorer,WM_TIMER,300,0);
+    bool back{};double begin{},end{};
+    if(audition::previewSource(explorer,back,&begin,&end)==source && back==reversed &&
+       std::abs(begin-span.begin)*analysis->seconds<.000001 &&
+       std::abs(end-span.end)*analysis->seconds<.000001)return true;
+    SetDlgItemText(explorer,1455,a);
+    SetDlgItemText(explorer,1456,b);
+    editsChanged(explorer);
+    SendMessage(explorer,WM_TIMER,300,0);
+    return false;
+}
+void cancel(){
+    press.reset();
+    if(GetCapture()==wave)ReleaseCapture();
+}
+LRESULT preview(HWND h,UINT msg,WPARAM w,LPARAM l){
+    auto next=waveProc;
+    if(msg==WM_DESTROY){detach();return next(h,msg,w,l);}
+    if(msg==WM_PAINT){auto result=next(h,msg,w,l);if(analysis && h==wave)painted(h);return result;}
+    if(!segments || audition::forwardingClick(h))return next(h,msg,w,l);
+    int x=GET_X_LPARAM(l),y=GET_Y_LPARAM(l);
+    if(msg==WM_LBUTTONDOWN && !(GetAsyncKeyState(VK_SHIFT)&0x8000) &&
+       !(GetAsyncKeyState(VK_CONTROL)&0x8000) && !(GetAsyncKeyState(VK_MENU)&0x8000)){
+        refreshSource();
+        auto view=drawing(true);
+        selected.reset();
+        if(y>=0 && y<view.height)for(auto& block:view.blocks)
+            if(x>=block.left && x<block.right){selected=block.span;break;}
+        repaint(false,true);
+        if(selected){SetFocus(h);press=Press{x,y,w};SetCapture(h);return 0;}
+    }
+    if(press && selected){
+        auto down=*press;
+        auto span=*selected;
+        if(msg==WM_CAPTURECHANGED || msg==WM_KILLFOCUS)press.reset();
+        else if(msg==WM_MOUSEMOVE){
+            if(std::abs(x-down.x)<4 && std::abs(y-down.y)<4)return 0;
+            cancel();
+            if(!commitSelection(span))return 0;
+            next(h,WM_LBUTTONDOWN,down.keys,MAKELPARAM(down.x,down.y));
+            return next(h,msg,w,l);
+        } else if(msg==WM_LBUTTONUP){
+            cancel();
+            if(fromHead && audition::playSegment(explorer,reversed?1-span.end:span.begin))return 0;
+            auto pt=MAKELPARAM(down.x,down.y);
+            next(h,WM_LBUTTONDOWN,down.keys,pt);
+            return next(h,WM_LBUTTONUP,w,pt);
+        }
+    }
+    return next(h,msg,w,l);
+}
+void detach(){
+    if(!explorer)return;
+    changing=true;
+    if(press)cancel();
+    restore(wave,waveProc,preview);
+    restore(explorer,parentProc,parent);
+    removeViews();
+    if(IsWindow(explorer)){
+        if(bar && popup && GetMenu(explorer)==bar)
+            for(int i=0;i<GetMenuItemCount(bar);i++)if(GetSubMenu(bar,i)==popup){
+                DeleteMenu(bar,i,MF_BYPOSITION);DrawMenuBar(explorer);break;
+            }
+        removeColumn();
+    }
+    explorer=list=wave=nullptr;
+    popup=bar=nullptr;waveProc=parentProc=nullptr;
+    column=-1;
+    selected.reset();source.clear();visible.clear();analysis.reset();cursor.reset();
+    audition::reset();rows.reset(nullptr,nullptr,nullptr);
+    changing=false;
+}
+BOOL child(HWND h,LPARAM out) {
+    if(GetWindowLong(h,GWL_ID)!=1001)return TRUE;
+    auto e=GetParent(h);
+    if(!audition::valid(e) || GetDlgItem(e,1001)!=h || !IsWindowVisible(e))return TRUE;
+    char type[64]{};
+    GetClassName(h,type,sizeof(type));
+    if(strcmp(type,"SysListView32"))return TRUE;
+    *reinterpret_cast<HWND*>(out)=e;
+    return FALSE;
+}
+BOOL locate(HWND h,LPARAM out) {
+    EnumChildWindows(h,child,out);
+    return !*reinterpret_cast<HWND*>(out);
+}
+void attach() {
+    HWND e{};
+    EnumWindows(locate,LPARAM(&e));
+    if(!e)return;
+    auto previewWindow=GetDlgItem(e,1046);
+    parentProc=(WNDPROC)GetWindowLong(e,GWL_WNDPROC);
+    waveProc=(WNDPROC)GetWindowLong(previewWindow,GWL_WNDPROC);
+    if(!parentProc || !waveProc)return;
+    explorer=e;wave=previewWindow;list=GetDlgItem(e,1001);
+    SetWindowLong(e,GWL_WNDPROC,LONG_PTR(parent));
+    SetWindowLong(wave,GWL_WNDPROC,LONG_PTR(preview));
+    rows.reset(e,list,resources.c_str(),toggle);
+    installViews(list,wave);
+    addMenu();
+    ensureColumn();
+}
+void update(){
+    if(paused || changing)return;
+    const auto now=Clock::now();
+    if(explorer && (!IsWindow(explorer) || (bar && GetMenu(explorer)!=bar) || !IsWindowVisible(explorer) ||
+       GetDlgItem(explorer,1001)!=list || GetDlgItem(explorer,1046)!=wave))detach();
+    if(now-scanned>300ms){
+        scanned=now;
+        if(!explorer)attach();
+        else {ensureColumn();if(!bar)addMenu();}
+    }
+    if(!explorer)return;
+    if(!hidden && now-lastRows>120ms)refreshRows();
+    refreshSource();
+    auto play=audition::cursor(explorer);
+    bool changed=play.has_value()!=cursor.has_value() ||
+        (play && cursor && (play->fraction!=cursor->fraction || play->path!=cursor->path));
+    cursor=std::move(play);
+    if((peaks.tick() || changed) && !hidden)repaint(true,false);
+}
+}
+Drawing drawing(bool previewOnly){
+    Drawing d;
+    if(!explorer)return d;
+    if(previewOnly){
+        audition::PreviewLayout layout;
+        if(analysis && audition::previewLayout(explorer,wave,layout)){
+            d.height=std::max(0,int(layout.client.bottom)-20);
+            d.blocks=project(analysis.get(),minima[minIndex].ms,reversed,layout.origin,layout.width,layout.client.right);
+            d.selected=selected;
+        }
+    } else if(!hidden && ours()){
+        d.playColor=color("explorer_grid",GetSysColor(COLOR_BTNTEXT));
+        for(auto& row:visible){
+            if(row.first>=ListView_GetItemCount(list) || rows.path(row.first)!=row.second)continue;
+            RECT r{};
+            if(!ListView_GetSubItemRect(list,row.first,column,LVIR_BOUNDS,&r) || r.right-r.left<8 ||
+               r.bottom<=r.top || r.right-r.left>8192)continue;
+            r.left+=3;r.right-=3;
+            int x=cursor && cursor->path==row.second?r.left+int((r.right-r.left-1)*cursor->fraction):-1;
+            bool sel=ListView_GetItemState(list,row.first,LVIS_SELECTED)&LVIS_SELECTED;
+            auto ink=color(sel?(GetFocus()==list?"genlist_selfg":"genlist_seliafg"):"genlist_fg",GetSysColor(COLOR_BTNTEXT));
+            d.cells.push_back({row.first,r,peaks.find(row.second),ink,x});
+        }
+    }
+    return d;
+}
+bool clickRow(int x,int y,bool twice){
+    if(hidden || changing || !list || !ours())return false;
+    refreshRows();
+    for(auto& row:visible){
+        RECT r{};
+        if(ListView_GetSubItemRect(list,row.first,column,LVIR_BOUNDS,&r) && x>=r.left && x<r.right &&
+           y>=r.top && y<r.bottom && r.right-r.left>7){
+            if(!(twice?audition::doubleClickPreviews():audition::autoPlayEnabled()))return false;
+            double fraction=std::clamp(double(x-r.left-3)/(r.right-r.left-7),0.,1.);
+            auto path=row.second;
+            return audition::seek(explorer,row.first,path,fraction);
+        }
+    }
+    return false;
+}
+bool initialize(reaper_plugin_info_t* info){
+    auto fn=info->GetFunc;
+    read=(decltype(read))fn("GetExtState");
+    write=(decltype(write))fn("SetExtState");
+    theme=(decltype(theme))fn("GetThemeColor");
+    toggle=(decltype(toggle))fn("GetToggleCommandStateEx");
+    auto path=(const char*(*)())fn("GetResourcePath");
+    if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
+    resources=audition::decode(path());
+    hidden=*setting("Hidden")=='1';skip=*setting("SkipSilence")!='0';
+    segments=*setting("DragAudioSegments")=='1';
+    fromHead=*setting("PlayFromSegmentStart")!='0';
+    for(unsigned i=0;i<std::size(minima);i++){
+        if(atoi(setting("MinSegmentMs"))==minima[i].ms) minIndex=i;
+        if(atoi(setting("MinSilenceMs"))==minima[i].ms) gapIndex=i+1;
+    }
+    audition::setSkipSilence(skip);
+    audition::setMinimumSilence(gapIndex?minima[gapIndex-1].ms:0);
+    return true;
+}
+void service(){
+    try {update();}catch(...){paused=true;detach();}
+}
+void shutdown(){detach();rows.shutdown();peaks.shutdown();}
+}

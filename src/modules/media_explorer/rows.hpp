@@ -1,0 +1,25 @@
+#pragma once
+#include "reaper_plugin.h"
+#include <memory>
+#include <string>
+
+namespace requiem {
+// All public methods run on the source list's UI thread. File I/O belongs to the worker.
+class RowResolver {
+public:
+    using ToggleState = int (*)(int, int);
+    RowResolver();
+    ~RowResolver();
+    RowResolver(const RowResolver&) = delete;
+    RowResolver& operator=(const RowResolver&) = delete;
+    void reset(HWND explorer, HWND list, const wchar_t* resourceDir, ToggleState toggle = nullptr);
+    // Call from the extension unload callback before Windows enters the DLL loader lock.
+    void shutdown();
+    // Call before a visible-row scan. True when location, search mode or catalog has changed.
+    bool refresh();
+    std::wstring path(int row) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

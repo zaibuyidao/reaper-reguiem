@@ -1,0 +1,56 @@
+name: Build Requiem
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2022, arch: x64, suffix: dll, flags: '-A x64'}
+          - {runner: macos-15, arch: arm64, suffix: dylib, flags: '-DCMAKE_OSX_ARCHITECTURES=arm64'}
+          - {runner: macos-15-intel, arch: x86_64, suffix: dylib, flags: '-DCMAKE_OSX_ARCHITECTURES=x86_64'}
+          - {runner: ubuntu-24.04, arch: x86_64, suffix: so, flags: ''}
+          - {runner: ubuntu-24.04-arm, arch: aarch64, suffix: so, flags: ''}
+    name: ${{ matrix.arch }}.${{ matrix.suffix }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.flags }}
+      - run: cmake --build build --config Release --parallel 3
+      - run: cmake --install build --config Release --prefix stage
+      - name: Sign macOS binary
+        if: runner.os == 'macOS'
+        run: codesign --force --sign - stage/UserPlugins/reaper_requiem-${{ matrix.arch }}.dylib
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Requiem-${{ matrix.arch }}-${{ matrix.suffix }}
+          path: stage/UserPlugins/reaper_requiem-${{ matrix.arch }}.${{ matrix.suffix }}
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-requiem
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Requiem-*
+          path: release
+          merge-multiple: true
+      - name: Publish new CMake version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py release --publish
