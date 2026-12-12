@@ -7,6 +7,8 @@
 #include "columns.hpp"
 #include "artwork.hpp"
 #include "preview_artwork.hpp"
+#include "preview_path.hpp"
+#include "preview_io.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
 #include "rows.hpp"
@@ -28,8 +30,8 @@ constexpr int padding = 3;
 constexpr wchar_t extensionTitle[] = L"Requiem";
 
 constexpr char settingsSection[] = "Requiem";
-constexpr wchar_t skipSilenceTitle[] = L"Skip Silence During Preview";
-constexpr wchar_t dragSegmentsTitle[] = L"Drag Audio Segments";
+constexpr wchar_t skipSilenceTitle[] = L"Skip silence during preview";
+constexpr wchar_t dragSegmentsTitle[] = L"Drag audio segments";
 using namespace media;
 UINT gapIndex=0; // All detected silence, or one of the duration presets.
 UINT minimumIndex=defaultMinimum;
@@ -223,7 +225,8 @@ bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
-           id==toggleArtworkId || id==previewArtworkId || id==sortArtworkId || id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
+           id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId ||
+           id==toggleFromStartId || id==sizesId || isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -251,7 +254,7 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
         if(!sub) return;
         const UINT extra=base==firstGapId?1:0;
         for(UINT i=0;i<std::size(minima)+extra;++i) {
-            if(!AppendMenuW(sub,MF_STRING,base+i,i<extra?L"Any Detected Silence":minima[i-extra].label)) {
+            if(!AppendMenuW(sub,MF_STRING,base+i,i<extra?L"Any detected silence":minima[i-extra].label)) {
                 DestroyMenu(sub);
                 return;
             }
@@ -266,10 +269,10 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
 }
 void updateMinimumMenu(HMENU menu) {
     // Display options | silence settings | segment settings
-    durationMenu(menu,skipSilence,UINT(extras.size()+3),firstGapId,L"Minimum Silence to Skip");
-    durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip Segments Shorter Than");
+    durationMenu(menu,skipSilence,UINT(extras.size()+4),firstGapId,L"Minimum silence to skip");
+    durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip segments shorter than");
     if(GetMenuState(menu,toggleFromStartId,MF_BYCOMMAND)==UINT(-1))
-        AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from Segment Start on Click");
+        AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from segment start on click");
     EnableMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|(dragSegments?MF_ENABLED:MF_GRAYED));
     CheckMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|(fromStart?MF_CHECKED:MF_UNCHECKED));
 }
@@ -277,6 +280,8 @@ void updateRequiemChecks(HMENU menu) {
     for(auto& c:extras)CheckMenuItem(menu,c.command,MF_BYCOMMAND|(c.hidden?MF_UNCHECKED:MF_CHECKED));
     if(GetMenuState(menu,previewArtworkId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,previewArtworkId,MF_BYCOMMAND|(preview_artwork::enabled?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,previewPathId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,previewPathId,MF_BYCOMMAND|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -286,9 +291,11 @@ void updateRequiemChecks(HMENU menu) {
 }
 bool appendRequiemItems(HMENU menu) {
     for(auto& c:extras)if(!AppendMenuW(menu,MF_STRING|(c.hidden?MF_UNCHECKED:MF_CHECKED),c.command,
-        (L"Show "+label(c)+L" Column").c_str()))return false;
+        audition::decode(c.menuLabel().c_str()).c_str()))return false;
     const bool ok=AppendMenuW(menu,MF_STRING|(preview_artwork::enabled?MF_CHECKED:MF_UNCHECKED),
-                    previewArtworkId,L"Show Artwork in Preview") &&
+                    previewArtworkId,L"Show artwork in preview") &&
+        AppendMenuW(menu,MF_STRING|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED),
+                    previewPathId,L"Show preview file path") &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(skipSilence?MF_CHECKED:MF_UNCHECKED),toggleSilenceId,skipSilenceTitle) &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
@@ -560,6 +567,12 @@ void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
         covers::paint(dc,*pic,covers::fitCell(r,pic->w,pic->h));
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
+    if(m==WM_SIZE){
+        auto result=DefSubclassProc(h,m,w,l);
+        preview_path::relayout();
+        return result;
+    }
     if(m==WM_DESTROY) sizes::detach();
     if(m==WM_COMMAND && w==sizesId && !l) {
         sizes::show(h);
@@ -567,6 +580,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return 0;
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
+        preview_path::detach();
         preview_artwork::detach();
         removeColumns();
     }
@@ -591,6 +605,13 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             preview_artwork::enabled=!preview_artwork::enabled;
             if(setSetting)setSetting(settingsSection,previewArtworkKey,preview_artwork::enabled?"1":"0",true);
             if(!preview_artwork::enabled)preview_artwork::detach();
+            updateWaveformMenuCheck();
+            return 0;
+        }
+        if(w==previewPathId){
+            preview_path::enabled=!preview_path::enabled;
+            if(setSetting)setSetting(settingsSection,previewPathKey,preview_path::enabled?"1":"0",true);
+            if(!preview_path::enabled)preview_path::detach();
             updateWaveformMenuCheck();
             return 0;
         }
@@ -815,6 +836,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
 }
 void detach() {
     sizes::detach();
+    preview_path::detach();
     preview_artwork::detach();
     preview_segments::update(nullptr,false);
     clearExplorerPopup();
@@ -841,9 +863,11 @@ void service() {
     }
     if(!list) return;
     attachWaveformMenu();
-    if(preview_artwork::enabled){
+    if(preview_path::enabled || preview_artwork::enabled){
         bool reversed=false;
-        preview_artwork::update(explorer,audition::previewSource(explorer,reversed));
+        auto path=audition::previewSource(explorer,reversed);
+        if(preview_path::enabled)preview_path::update(explorer,path);
+        if(preview_artwork::enabled)preview_artwork::update(explorer,path);
     }
     preview_segments::update(explorer,dragSegments);
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
@@ -906,6 +930,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);
+    preview_path::init(info->GetFunc);
     segmentDropReady=auditionReady;
     toggleState=reinterpret_cast<requiem::RowResolver::ToggleState>(info->GetFunc("GetToggleCommandStateEx"));
     getSetting=reinterpret_cast<decltype(getSetting)>(info->GetFunc("GetExtState"));
@@ -915,6 +940,8 @@ bool media::initialize(reaper_plugin_info_t* info) {
     loadColumns(getSetting);covers::init(info->GetFunc);
     auto showCover=getSetting?getSetting(settingsSection,previewArtworkKey):nullptr;
     preview_artwork::enabled=showCover && *showCover=='1';
+    const char* showPath=getSetting?getSetting(settingsSection,previewPathKey):nullptr;
+    preview_path::enabled=!showPath || *showPath!='0';
     const char* skip=getSetting?getSetting(settingsSection,"SkipSilence"):nullptr;
     skipSilence=!skip || *skip!='0';
     audition::setSkipSilence(skipSilence);

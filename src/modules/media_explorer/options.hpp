@@ -19,4 +19,6 @@ constexpr unsigned toggleArtworkId=sizesId+1;
 constexpr unsigned sortArtworkId=sizesId+2;
 constexpr unsigned previewArtworkId=sortArtworkId+1;
 constexpr char previewArtworkKey[]="ShowArtworkInPreview";
+constexpr unsigned previewPathId=previewArtworkId+1;
+constexpr char previewPathKey[]="ShowPreviewFilePath";
 }

@@ -16,8 +16,8 @@ Right-click a column header and open **Show/hide column** to toggle each extensi
 
 | Column | Requiem menu item | Initially visible | Default position | Default width |
 | --- | --- | --- | --- | --- |
-| Waveform | Show Waveform Column | Yes | First | 144 px |
-| Artwork | Show Artwork Column | No | Second | 48 px |
+| Waveform | Show waveform column | Yes | First | 144 px |
+| Artwork | Show artwork column | No | Second | 48 px |
 
 With both columns visible in the default layout, REAPER’s built-in columns follow them. Drag a header to move a column or drag its edge to resize it. Requiem remembers each extension column’s visibility, position, and width across sessions.
 
@@ -35,24 +35,32 @@ Click the **Artwork** header or choose **Sort column → Artwork** to sort using
 
 ## Preview pane
 
+### File path
+
+**Requiem → Show preview file path** is on by default. It shows the current preview file’s full path to the right of **Channels**, aligned with the right edge of Media Explorer. Requiem remembers this setting across sessions.
+
+The path uses a single text color with no underlines. Hover over a folder name to highlight it, then click to open it in Media Explorer. The filename and separators stay unchanged.
+
+When space is limited, the path shortens from the left to keep the filename and nearest folders in view. The playback controls keep their space. Even a partially visible folder name opens the full folder path.
+
 ### Artwork
 
-Enable **Requiem → Show Artwork in Preview** to show the current file’s embedded cover to the left of the preview waveform. This setting is off by default, works independently of the Artwork column, and persists across sessions.
+Enable **Requiem → Show artwork in preview** to show the current file’s embedded cover to the left of the preview waveform. This setting is off by default, works independently of the Artwork column, and persists across sessions.
 
 The cover fits within a 130 px wide area and the height of the preview pane, preserving its aspect ratio. If the file has no cover or you turn this option off, the waveform uses the full width.
 
 ### Silence skipping
 
-**Skip Silence During Preview** is on by default. It skips silence at the beginning of a file and between sounds, even when the Waveform column is hidden.
+**Skip silence during preview** is on by default. It skips silence at the beginning of a file and between sounds, even when the Waveform column is hidden.
 
-**Minimum Silence to Skip** defaults to **Any Detected Silence**. Choose a longer minimum to keep short pauses. Requiem detects silence when all channels stay at or below −90 dBFS for at least 5 ms.
+**Minimum silence to skip** defaults to **Any detected silence**. Choose a longer minimum to keep short pauses. Requiem detects silence when all channels stay at or below −90 dBFS for at least 5 ms.
 
 ## Audio segments
 
-Turn on **Drag Audio Segments** to highlight individual sounds in the preview pane at the bottom of Media Explorer. Drag a highlighted segment into the arrange view to insert just that part of the file. This feature is off by default.
+Turn on **Drag audio segments** to highlight individual sounds in the preview pane at the bottom of Media Explorer. Drag a highlighted segment into the arrange view to insert just that part of the file. This feature is off by default.
 
-- **Skip Segments Shorter Than** defaults to **1 s**. Segments exactly as long as the minimum remain available.
-- **Play from Segment Start on Click** is on by default. Click a segment to preview from its start. Turn this off to preview from the position you click.
+- **Skip segments shorter than** defaults to **1 s**. Segments exactly as long as the minimum remain available.
+- **Play from segment start on click** is on by default. Click a segment to preview from its start. Turn this off to preview from the position you click.
 
 The silence and segment duration settings are independent. Both offer 100, 200, 300, 400, and 500 ms, plus 1, 2, 3, 4, and 5 s. Turning either feature off disables its related controls and preserves their values.
 

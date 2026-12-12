@@ -16,8 +16,8 @@
 
 | 列名 | Requiem 菜单项 | 默认显示 | 默认位置 | 默认宽度 |
 | --- | --- | --- | --- | --- |
-| Waveform | Show Waveform Column | 是 | 第一列 | 144 px |
-| Artwork | Show Artwork Column | 否 | 第二列 | 48 px |
+| Waveform | Show waveform column | 是 | 第一列 | 144 px |
+| Artwork | Show artwork column | 否 | 第二列 | 48 px |
 
 在默认布局中，同时显示这两列时，REAPER 的原生列排在它们之后。拖动表头可调整列的位置，拖动表头边界可调整列宽。Requiem 会分别记住两个扩展列的显示状态、位置和宽度，重启后仍然生效。
 
@@ -35,24 +35,32 @@
 
 ## 预览区
 
+### 文件路径
+
+**Requiem → Show preview file path**（显示试听文件路径）默认勾选，重启后保留设置。当前试听文件的完整路径显示在 **Channels** 按钮右侧，沿媒体资源管理器的右边缘对齐。
+
+整条路径默认同色，不显示下划线。鼠标悬停时，仅当前文件夹名称变色。点击即可在媒体资源管理器中打开该目录。文件名和分隔符保持原色。
+
+空间不足时，路径从左侧省略，优先保留文件名和最近的几级目录，播放控件的空间不受影响。只显示部分名称的文件夹也可以点击，跳转目标仍为完整目录。
+
 ### Artwork 封面
 
-勾选 **Requiem → Show Artwork in Preview**（在预览区显示封面），即可在底部试听波形左侧查看当前文件的内嵌封面。此选项默认关闭，独立于文件列表的 Artwork 列，重启后仍会保留设置。
+勾选 **Requiem → Show artwork in preview**（在预览区显示封面），即可在底部试听波形左侧查看当前文件的内嵌封面。此选项默认关闭，独立于文件列表的 Artwork 列，重启后仍会保留设置。
 
 封面区域固定宽度为 130 px。图片在该宽度和预览区高度内等比缩放。当前文件没有封面或关闭此选项时，波形使用全部可用宽度。
 
 ### 跳过静音
 
-**Skip Silence During Preview** 默认开启。试听时会跳过文件开头和声音之间的静音，即使隐藏 Waveform 列也能使用。
+**Skip silence during preview** 默认开启。试听时会跳过文件开头和声音之间的静音，即使隐藏 Waveform 列也能使用。
 
-**Minimum Silence to Skip** 默认为 **Any Detected Silence**，即跳过所有检测到的静音。调高最短时长可保留短暂停顿。当所有声道的幅度均不超过 −90 dBFS，且持续至少 5 ms 时，Requiem 会将这段音频识别为静音。
+**Minimum silence to skip** 默认为 **Any detected silence**，即跳过所有检测到的静音。调高最短时长可保留短暂停顿。当所有声道的幅度均不超过 −90 dBFS，且持续至少 5 ms 时，Requiem 会将这段音频识别为静音。
 
 ## 音频片段
 
-开启 **Drag Audio Segments** 后，媒体资源管理器底部的预览区会高亮显示独立的声音片段。将高亮片段拖入编排视图，即可只插入该段音频。此功能默认关闭。
+开启 **Drag audio segments** 后，媒体资源管理器底部的预览区会高亮显示独立的声音片段。将高亮片段拖入编排视图，即可只插入该段音频。此功能默认关闭。
 
-- **Skip Segments Shorter Than** 默认为 **1 s**。短于设定时长的片段会被过滤，等于设定时长的片段仍会保留。
-- **Play from Segment Start on Click** 默认开启。点击片段会从段首试听，关闭后则从点击位置开始试听。
+- **Skip segments shorter than** 默认为 **1 s**。短于设定时长的片段会被过滤，等于设定时长的片段仍会保留。
+- **Play from segment start on click** 默认开启。点击片段会从段首试听，关闭后则从点击位置开始试听。
 
 静音和音频片段的时长设置互相独立。两者均可选择 100、200、300、400、500 ms，以及 1、2、3、4、5 s。关闭任一功能后，其相关选项会置灰并保留原设置。
 

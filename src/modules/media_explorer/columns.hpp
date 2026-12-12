@@ -2,6 +2,7 @@
 #include "options.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdlib>
 #include <string>
 
@@ -18,6 +19,11 @@ struct ExtraColumn {
     bool initiallyHidden;
     bool hidden=initiallyHidden;
     int index=-1,position=-1,width=0,lastPosition=-1;
+    std::string menuLabel() const {
+        std::string title=name;
+        if(!title.empty())title.front()=char(std::tolower(static_cast<unsigned char>(title.front())));
+        return "Show "+title+" column";
+    }
 };
 inline std::array<ExtraColumn,2> extras{{
     {"Waveform","Hidden","WidthDIP","DisplayOrder",toggleWaveformId,144,0,false},

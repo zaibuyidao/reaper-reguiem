@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.6
+
+- **Requiem → Show preview file path** is on by default. The current file’s path appears to the right of **Channels**. Click a folder name to open it in Media Explorer. The path stays right-aligned and shortens from the left when space is limited.
+- Requiem menu items now use sentence case to match REAPER’s menus.
+
 ## 0.0.5
 
 - Enable **Requiem → Show Artwork in Preview** to display embedded cover art beside the preview waveform. The option is off by default and works independently of the Artwork column. Covers scale proportionally within a 130 px wide area. Files without covers keep the full waveform width.
