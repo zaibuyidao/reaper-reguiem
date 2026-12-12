@@ -9,6 +9,7 @@
 #include "artwork.hpp"
 #include "preview_artwork.hpp"
 #include "preview_path.hpp"
+#include "search_tags.hpp"
 #include "preview_io.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
@@ -228,7 +229,8 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==toggleFromStartId || id==sizesId || id==computer_tree::command || isMinimumCommand(id) || isGapCommand(id);
+           id==searchTagsId || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -288,6 +290,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,computer_tree::command,MF_BYCOMMAND|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,fileGridId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,fileGridId,MF_BYCOMMAND|(fileGrid?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,searchTagsId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,searchTagsId,MF_BYCOMMAND|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -311,6 +315,8 @@ bool appendRequiemItems(HMENU menu) {
     return ok && AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED),
                     computer_tree::command,L"Show drives under My Computer") &&
+        AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
+                    searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -647,6 +653,7 @@ void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
     DeleteObject(brush);
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==WM_COMMAND)search_tags::command(w);
     if(m==WM_NOTIFY && l) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->code==NM_CUSTOMDRAW && hdr->idFrom==1000)
@@ -656,6 +663,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
     if(m==WM_SIZE){
         auto result=DefSubclassProc(h,m,w,l);
+        search_tags::relayout();
         preview_path::relayout();
         return result;
     }
@@ -667,6 +675,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
         computer_tree::detach();
+        search_tags::detach();
         preview_path::detach();
         preview_artwork::detach();
         removeColumns();
@@ -688,6 +697,11 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if(m==WM_COMMAND && !l) {
         for(auto& c:extras)if(w==c.command){toggleColumn(c);return 0;}
+        if(w==searchTagsId){
+            search_tags::toggleEnabled(h);
+            updateWaveformMenuCheck();
+            return 0;
+        }
         if(w==fileGridId){
             fileGrid=!fileGrid;
             if(setSetting)setSetting(settingsSection,fileGridKey,fileGrid?"1":"0",true);
@@ -848,6 +862,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     return DefSubclassProc(h,m,w,l);
 }
 LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(m==LVM_SETITEMCOUNT && !changing)search_tags::submitted();
     if(m==WM_TIMER && w==cursorTimerId) {
         if(cursorTimerRunning && !changing && waveColumn>=0) {
             try { updateCursor(); } catch (...) { audition::reset(); KillTimer(h,cursorTimerId); cursorTimerRunning=false; }
@@ -941,6 +956,7 @@ void detach() {
     nativeGrid=CLR_INVALID;
     computer_tree::detach();
     sizes::detach();
+    search_tags::detach();
     preview_path::detach();
     preview_artwork::detach();
     preview_segments::update(nullptr,false);
@@ -975,6 +991,7 @@ void service() {
         if(preview_path::enabled)preview_path::update(explorer,path);
         if(preview_artwork::enabled)preview_artwork::update(explorer,path);
     }
+    search_tags::update(explorer);
     preview_segments::update(explorer,dragSegments);
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
@@ -1027,7 +1044,7 @@ void toggleColumn(ExtraColumn& c) {
 
 void media::service(){tick();}
 void media::shutdown(){
-    detach(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
+    detach(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
@@ -1036,6 +1053,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);
+    search_tags::init(info,resolver);
     preview_path::init(info->GetFunc,resolver);
     computer_tree::init(info->GetFunc);
     segmentDropReady=auditionReady;

@@ -1,5 +1,11 @@
 # Requiem release notes
 
+## 0.0.12
+
+- **Requiem → Enable search tags and lock** turns the tag row, path filter and search lock on or off together. It’s on by default.
+- Added a single row of **Search** and **Pathname** tags below the search box. Hover over a tag and click **×** to remove it.
+- Added **Search within current results** beside Refresh. Lock to combine successive searches with `OR` within the active path. Unlock to clear all filters.
+
 ## 0.0.11
 
 - Added **Show grid lines in file list** to fill in missing horizontal and vertical lines using the list’s grid color. The option is off by default.

@@ -1,6 +1,7 @@
 #include "views.hpp"
 #include "preview_artwork.hpp"
 #include "preview_path.hpp"
+#include "search_tags.hpp"
 #include "columns.hpp"
 #include "sizes.hpp"
 #include "preview_io.hpp"
@@ -138,6 +139,7 @@ void checks(HMENU menu) {
     for(auto& c:extras)check(c.command,!c.hidden);
     check(previewArtworkId,preview_artwork::enabled);
     check(previewPathId,preview_path::enabled);
+    check(searchTagsId,search_tags::enabled());
     check(fileGridId,fileGrid);
     check(toggleSilenceId,skip);
     check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
@@ -171,6 +173,7 @@ HMENU menuItems(){
     add(h,"Skip segments shorter than",UINT_PTR(m),MF_POPUP);
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
+    add(h,search_tags::menuLabel,searchTagsId);
     add(h,"Show grid lines in file list",fileGridId);
     add(h,"Row height and text size...",sizesId);
     checks(h);
@@ -215,7 +218,8 @@ bool action(unsigned id) {
         save(fileGridKey,fileGrid);
         checks(popup);repaint(true,false);return true;
     }
-    if(id==sizesId){sizes::show(explorer);lastRows={};}
+    if(id==searchTagsId)search_tags::toggleEnabled(explorer);
+    else if(id==sizesId){sizes::show(explorer);lastRows={};}
     else if(id==previewArtworkId){
         preview_artwork::enabled=!preview_artwork::enabled;
         save(previewArtworkKey,preview_artwork::enabled);
@@ -276,10 +280,12 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_SIZE || msg==WM_MOVE){
         auto result=next(h,msg,w,l);
         preview_artwork::relayout();
+        search_tags::relayout();
         preview_path::relayout();
         return result;
     }
     if(msg==WM_COMMAND) {
+        search_tags::command(w);
         if(!l && action(unsigned(w)))return 0;
         audition::observeCommand(h,LOWORD(w));
     }
@@ -397,6 +403,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    search_tags::detach();
     preview_path::detach();
     preview_artwork::detach();
     sizes::detach();
@@ -460,6 +467,7 @@ void update(){
     if(!explorer)return;
     if(anyColumn() && now-lastRows>120ms)refreshRows();
     refreshSource();
+    search_tags::update(explorer);
     auto play=audition::cursor(explorer);
     bool changed=play.has_value()!=cursor.has_value() ||
         (play && cursor && (play->fraction!=cursor->fraction || play->path!=cursor->path));
@@ -546,6 +554,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
+    search_tags::init(info,rows);
     preview_path::init(fn,rows);
     sizes::init(read,write);
     loadColumns(read);covers::init(fn);
@@ -565,5 +574,5 @@ bool initialize(reaper_plugin_info_t* info){
 void service(){
     try {update();}catch(...){paused=true;detach();}
 }
-void shutdown(){detach();rows.shutdown();peaks.shutdown();covers::shutdown();}
+void shutdown(){detach();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
 }

@@ -18,6 +18,16 @@ Click an arrow to expand or collapse a branch. Click a drive or folder name to o
 
 ## File list
 
+### Search tags
+
+**Requiem → Enable search tags and lock** controls the tag row, path filter and search lock. It’s on by default, and Requiem remembers your choice. Turn it off to restore the native layout and clear the path and locked searches. An ordinary keyword search stays in place if the lock is open.
+
+The row below the search box shows the active filters. By default, the lock beside Refresh is open and each new search replaces the previous **Search** tag. If Media Explorer waits for Enter, press Enter to apply the new text.
+
+Click the lock to turn on **Search within current results**. Enter a keyword, then replace the search box contents with the next one. Each search adds a tag. For example, searching for `magic` and then `attack` finds files matching either term (`magic OR attack`). Unlocking clears all filters, including the path.
+
+The **Pathname** tag limits all keywords to one folder and its subfolders. Changing keywords keeps the path active. Hover over a tag and click **×** to remove just that condition. Use the mouse wheel over the row to reach tags that don't fit.
+
 ### Grid lines
 
 Enable **Requiem → Show grid lines in file list** to show horizontal and vertical lines in details view. Requiem fills in missing lines using the list’s grid color and keeps native dividers in place. Turn the option off to restore REAPER’s original appearance. It’s off by default, and Requiem remembers your choice across restarts.
@@ -53,10 +63,10 @@ Click the **Artwork** header or choose **Sort column → Artwork** to sort using
 
 The path uses a single text color with no underlines. Only the folder under the pointer changes color. Click any folder in the path to browse it. You can move between folders without interrupting playback or changing a paused position. The waveform and path stay with the current preview until you preview another file.
 
-- If a Media Explorer database contains the file, clicking a folder replaces the current search with its full path and lists indexed files in that folder and its subfolders. If several databases contain the file, Requiem prefers the one you previewed it from.
-- If no database contains the file, Media Explorer opens the folder directly.
+- With **Enable search tags and lock** on, clicking a folder for a file in a Media Explorer database sets the **Pathname** tag to that folder and includes its subfolders. Existing keywords stay active. If several databases contain the file, Requiem prefers the one you previewed it from.
+- If no database contains the file or **Enable search tags and lock** is off, Media Explorer opens the folder directly.
 
-Clear the search to see the full database. If **Leading path** was off, Requiem enables it for the folder search and restores it when you change or clear the search.
+If **Leading path** was off, Requiem enables it while the path filter is active and restores it when you remove the **Pathname** tag.
 
 When space is limited, the path shortens from the left to keep the filename and nearest folders in view. The playback controls keep their space. Even a partially visible folder name opens the full folder path.
 
