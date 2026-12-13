@@ -26,7 +26,13 @@ The row below the search box shows the active filters. By default, the lock besi
 
 Click the lock to turn on **Search within current results**. Enter a keyword, then replace the search box contents with the next one. Each search adds a tag. For example, searching for `magic` and then `attack` finds files matching either term (`magic OR attack`). Unlocking clears all filters, including the path.
 
-The **Pathname** tag limits all keywords to one folder and its subfolders. Changing keywords keeps the path active. Hover over a tag and click **×** to remove just that condition. Use the mouse wheel over the row to reach tags that don't fit.
+The **Pathname** tag limits all keywords to one folder and its subfolders. When you select a folder from the preview path or the database folder menu, its path appears only in the tag. The search box stays available for keywords. Changing keywords keeps the path active. Hover over a tag and click **×** to remove just that condition. Use the mouse wheel over the row to reach tags that don't fit.
+
+### Filter by database folder
+
+When **Enable search tags and lock** is on, a folder button appears to the right of the lock in databases that contain indexed file paths. Its space stays reserved when hidden.
+
+Click **Filter by database folder** and hover over a folder to expand it. Click any folder, including a parent, to show indexed files in that folder and its subfolders. The selection replaces the **Pathname** tag and keeps your keywords. Click **×** on the tag to remove the filter. Leaving the database clears the folder selected from this menu.
 
 ### Grid lines
 

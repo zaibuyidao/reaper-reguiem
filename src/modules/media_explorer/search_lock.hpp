@@ -47,7 +47,7 @@ struct NavigationTheme {
     }
 };
 
-// The two 20-unit drawings in icons/search-*.svg consist of a rounded
+// The 20-unit lock drawings in icons/search-*.svg consist of a rounded
 // rectangle and a stroked semicircle with two straight legs. Sample those
 // primitives directly so SWELL and Win32 don't need an SVG library.
 inline bool lockPixel(double x,double y,bool closed){
@@ -65,7 +65,15 @@ inline bool lockPixel(double x,double y,bool closed){
     return dx*dx+dy*dy<=1.125*1.125;
 }
 
-inline void drawLock(HDC dc,RECT area,bool closed,int ink,int background){
+inline bool folderPixel(double x,double y){
+    // Rounded 16 x 13 folder with a sloped tab.
+    double dx=std::max(0.,std::abs(x-10.)-6.5);
+    double top=x<=8.?4.:std::min(6.,x-4.);
+    double dy=std::max({0.,top+1.5-y,y-15.5});
+    return dx*dx+dy*dy<=2.25;
+}
+enum class Icon { unlocked,locked,folder };
+inline void drawIcon(HDC dc,RECT area,Icon glyph,int ink,int background){
     int side=std::min(int(area.right),int(area.bottom));
     if(side<1)return;
     int left=(area.right-side)/2,top=(area.bottom-side)/2;
@@ -74,11 +82,12 @@ inline void drawLock(HDC dc,RECT area,bool closed,int ink,int background){
 #else
     int size=side;
 #endif
-    static covers::Image icon;
-    static int lastInk{},lastBg{};
-    static bool lastClosed{};
-    if(icon.w!=size || ink!=lastInk || background!=lastBg || closed!=lastClosed){
-        lastInk=ink;lastBg=background;lastClosed=closed;
+    struct Cache { covers::Image image;int ink{},bg{}; };
+    static Cache cache[3];
+    auto& entry=cache[int(glyph)];
+    auto& icon=entry.image;
+    if(icon.w!=size || ink!=entry.ink || background!=entry.bg){
+        entry.ink=ink;entry.bg=background;
         icon.w=icon.h=size;
 #ifdef _WIN32
         icon.opaque=true;
@@ -88,8 +97,10 @@ inline void drawLock(HDC dc,RECT area,bool closed,int ink,int background){
         double step=20./(size*samples);
         for(int y=0;y<size;++y)for(int x=0;x<size;++x){
             unsigned hits=0;
-            for(int j=0;j<samples;++j)for(int i=0;i<samples;++i)
-                hits+=lockPixel((x*samples+i+.5)*step,(y*samples+j+.5)*step,closed);
+            for(int j=0;j<samples;++j)for(int i=0;i<samples;++i){
+                double px=(x*samples+i+.5)*step,py=(y*samples+j+.5)*step;
+                hits+=glyph==Icon::folder?folderPixel(px,py):lockPixel(px,py,glyph==Icon::locked);
+            }
             auto blend=[=](unsigned fg,unsigned bg){return (fg*hits+bg*(n-hits)+n/2)/n;};
             icon.pixels[y*size+x]=0xff000000u|(blend(GetRValue(ink),GetRValue(background))<<16)|
                 (blend(GetGValue(ink),GetGValue(background))<<8)|blend(GetBValue(ink),GetBValue(background));

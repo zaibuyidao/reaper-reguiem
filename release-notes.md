@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.13
+
+- Added **Filter by database folder** beside the search lock. Hover to browse subfolders or click any folder, including a parent, to filter the database. The **Pathname** tag works alongside existing keywords.
+- Folders selected from the preview path or the database folder menu appear only as a **Pathname** tag. The search box shows just your keywords.
+- Fixed a Windows text handling issue that could corrupt Japanese database names and folder paths, leaving the **Artwork** and **Waveform** columns blank or returning no matching files.
+- Fixed stray vertical grid lines when scrolling the file list horizontally on Windows.
+
 ## 0.0.12
 
 - **Requiem → Enable search tags and lock** turns the tag row, path filter and search lock on or off together. It’s on by default.

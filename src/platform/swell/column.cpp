@@ -285,7 +285,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         return result;
     }
     if(msg==WM_COMMAND) {
-        search_tags::command(w);
+        if(search_tags::command(w))return 0;
         if(!l && action(unsigned(w)))return 0;
         audition::observeCommand(h,LOWORD(w));
     }

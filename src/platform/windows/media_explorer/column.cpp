@@ -615,12 +615,13 @@ void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
         RECT col{};
         const auto index=Header_OrderToIndex(hd,i);
         if(!Header_GetItemRect(hd,index,&col) || col.right<=col.left)continue;
-        MapWindowPoints(hd,list,reinterpret_cast<POINT*>(&col),2);
-        const int x=col.right;
+        // During horizontal scrolling the list can paint before its header
+        // moves. Use the current row origin with the header's column widths.
+        const int x=row.left+col.right;
         if(x>clip.right)break;
         if(x<=clip.left)continue;
         // A full-width cover can reach the edge and resemble a divider.
-        if(sample && index!=artwork.index && x-3>=clip.left && x-col.left>=6){
+        if(sample && index!=artwork.index && x-3>=clip.left && col.right-col.left>=6){
             auto bg=GetPixel(dc,x-3,y);
             if(bg!=CLR_INVALID){
                 sample=false;
@@ -653,7 +654,7 @@ void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
     DeleteObject(brush);
 }
 LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
-    if(m==WM_COMMAND)search_tags::command(w);
+    if(m==WM_COMMAND && search_tags::command(w))return 0;
     if(m==WM_NOTIFY && l) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->code==NM_CUSTOMDRAW && hdr->idFrom==1000)

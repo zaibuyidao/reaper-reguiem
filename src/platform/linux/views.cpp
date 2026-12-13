@@ -1,5 +1,6 @@
 #include "views.hpp"
 #include "columns.hpp"
+#include "menu_row.hpp"
 #include <cstring>
 namespace media {
 namespace {
@@ -11,21 +12,6 @@ bool held{};
 HMENU headerMenu{};
 int selectedCommand{};
 WNDPROC submenuBase{};
-int menuRow(HWND h,HMENU menu,int y){
-    int pad=std::max(1,(4*SWELL_GetScaling256()+128)/256);
-    RECT r{};
-    auto dc=GetDC(h);
-    int height=DrawText(dc,"M",1,&r,DT_CALCRECT|DT_SINGLELINE)+pad;
-    ReleaseDC(h,dc);
-    y-=pad;
-    for(int i=std::max(0,int(GetWindowLong(h,0)));i<GetMenuItemCount(menu);++i){
-        MENUITEMINFO info{};info.cbSize=sizeof(info);info.fMask=MIIM_TYPE;
-        if(!GetMenuItemInfo(menu,i,TRUE,&info))break;
-        y-=(info.fType&MFT_SEPARATOR)?2*pad:height;
-        if(y<0)return i;
-    }
-    return -1;
-}
 LRESULT submenu(HWND h,UINT msg,WPARAM w,LPARAM l){
     // SWELL reports keyboard activation as a row and pointer activation
     // as a client y coordinate. Let SWELL dismiss the menu in both cases.

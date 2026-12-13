@@ -5,6 +5,7 @@
 #include <string>
 
 namespace requiem {
+struct DatabaseFolder;
 // All public methods run on the source list's UI thread. File I/O belongs to the worker.
 class RowResolver {
 public:
@@ -18,6 +19,7 @@ public:
     void shutdown();
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
+    std::shared_ptr<const DatabaseFolder> databaseFolders();
     std::wstring path(int row) const;
     std::wstring location() const;
     std::wstring search() const;

@@ -1,4 +1,5 @@
 #include "rows.hpp"
+#include "database_folders.hpp"
 #include "columns.hpp"
 
 #include <algorithm>
@@ -33,6 +34,7 @@ std::uint64_t leafHash(std::wstring_view s) {
 constexpr std::uint32_t unknownLayout=1u<<31;
 struct Record { std::uint64_t hash; std::uint32_t offset, length; };
 struct Index {
+    std::shared_ptr<DatabaseFolder> folders=std::make_shared<DatabaseFolder>();
     std::string names;
     std::vector<Record> entries;
     std::wstring lookup(std::wstring_view visible) const {
@@ -162,11 +164,16 @@ bool readFiles(const fs::path& file,Cancel cancelled,Visit visit) {
 template<typename Cancel>
 std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
     auto idx=std::make_shared<Index>();
+    std::string lastDirectory;
     if(!readFiles(file,cancelled,[&](const std::string& name,std::string_view fields){
         if (idx->names.size()+name.size()>192ULL*1024*1024 || idx->entries.size()>=2000000) return false;
         auto pos=name.find_last_of(sep);
         auto leaf=wide(std::string_view(name).substr(pos==name.npos ? 0 : pos+1));
         if (leaf.empty()) return true;
+        if(pos!=name.npos && (lastDirectory.size()!=pos+1 || name.compare(0,pos+1,lastDirectory)!=0)){
+            lastDirectory.assign(name,0,pos+1);
+            idx->folders->add(wide(lastDirectory));
+        }
         auto bytes=static_cast<std::uint32_t>(name.size());
         if(!plainFile(fields)) bytes|=unknownLayout;
         idx->entries.push_back({leafHash(leaf),static_cast<std::uint32_t>(idx->names.size()),bytes});
@@ -240,6 +247,16 @@ struct RowResolver::Impl {
          ++revision; wantResource=resource; wantLocation=absolute(std::wstring_view(location)) ? L"" : location;
          ready.reset(); ++published; active.reset();}
         changed.notify_one();
+    }
+    bool refreshIndex(std::wstring next){
+        slashes(next);
+        bool moved=location!=next;
+        if(moved){location=std::move(next);request();}
+        std::lock_guard lock(mutex);
+        if(consumed==published)return moved;
+        consumed=published;
+        active=ready;
+        return true;
     }
     void run() {
         std::uint64_t current=0;
@@ -328,17 +345,20 @@ void RowResolver::reset(HWND explorer,HWND list,const wchar_t* resource,ToggleSt
 bool RowResolver::refresh() {
     if (!impl_) return false;
     auto& x=*impl_;
-    auto location=this->location();slashes(location);
+    bool moved=x.refreshIndex(location());
     auto query=search();
     int recursive=x.toggle?x.toggle(32063,42019):-1;
     int leading=x.toggle?x.toggle(32063,42134):-1;
-    bool moved=x.location!=location;
     bool changed=moved || query!=x.query || recursive!=x.recursive || leading!=x.leading;
     x.query=std::move(query);x.recursive=recursive;x.leading=leading;
-    if (moved) {x.location=std::move(location);x.request();}
-    {std::lock_guard lock(x.mutex);
-     if (x.consumed!=x.published) {x.consumed=x.published;x.active=x.ready;changed=true;}}
     return changed;
+}
+std::shared_ptr<const DatabaseFolder> RowResolver::databaseFolders(){
+    // The file columns may both be hidden, so no row scan is guaranteed.
+    if(!impl_)return {};
+    impl_->refreshIndex(location());
+    if(!impl_->active || impl_->active->folders->children.empty())return {};
+    return impl_->active->folders;
 }
 bool RowResolver::readingMetadata() const {return impl_ && impl_->reading;}
 void RowResolver::sortByArtwork(){

@@ -7,13 +7,14 @@
 #include "search_filter.hpp"
 #include "search_lock.hpp"
 #include "rows.hpp"
+#include "folder_menu.hpp"
 #include "silence.hpp"
 #include <algorithm>
 #include <chrono>
 
 namespace media::search_tags {
 namespace {
-constexpr int searchId=1015,leadingPath=42052,enterOnly=42051,lockId=0x72c0;
+constexpr int searchId=1015,leadingPath=42052,enterOnly=42051,lockId=0x72c0,folderId=0x72c1;
 constexpr char settingKey[]="EnableSearchTags";
 bool featureEnabled=true;
 void (*saveSetting)(const char*,const char*,const char*,bool){};
@@ -22,13 +23,19 @@ requiem::RowResolver* rows{};
 requiem::RowResolver::ToggleState toggle{};
 int (*theme)(const char*,int){};
 void (*tooltip)(const char*,int,int,bool){};
-HWND owner{},box{},panel{},button{};
+HWND owner{},box{},panel{},button{},folderButton{},hot{};
+bool hasFolders{};
+std::wstring folderLocation;
+#ifdef _WIN32
+HWND edit{};
+const std::wstring* nativeQuery{};
+#endif
 NavigationTheme navigation;
-bool locked{},hot{},tipVisible{},fresh{},selectAfterEnter{};
+bool locked{},tipVisible{},fresh{},selectAfterEnter{};
 Clock::time_point entered{};
 Filter active;
 std::wstring observed;
-bool applying{},restoreLeading{},commit{},editing{},arranging{};
+bool applying{},restoreLeading{},commit{},editing{},arranging{},refreshFolder{};
 Clock::time_point changed{};
 int hovered=-1,pressed=-1;
 struct Tag {
@@ -38,13 +45,14 @@ struct Tag {
 std::vector<Tag> tags;
 int scroll{},limit{};
 bool reveal{};
-void highlight(bool on){
+void highlight(HWND on){
     if(hot==on)return;
+    if(hot)InvalidateRect(hot,nullptr,FALSE);
     hot=on;
     entered=Clock::now();
     if(tipVisible)tooltip("",0,0,false);
     tipVisible=false;
-    if(button)InvalidateRect(button,nullptr,FALSE);
+    if(hot)InvalidateRect(hot,nullptr,FALSE);
 }
 void hover(int i){
     if(hovered==i)return;
@@ -80,21 +88,42 @@ void writeQuery(const std::wstring& query){
     SetWindowTextW(box,query.c_str());
     if(GetFocus()==box || IsChild(box,GetFocus())){
         auto pos=query.size();
-        if(locked && active.grouped() && pos>=2 && query.compare(pos-2,2,L" )")==0)pos-=2;
+        if(folderLocation.empty() && locked && active.grouped() && pos>=2 && query.compare(pos-2,2,L" )")==0)pos-=2;
         SendMessage(box,CB_SETEDITSEL,0,MAKELPARAM(pos,pos));
     }
 #else
     SetDlgItemText(owner,searchId,silence::utf8(query).c_str());
 #endif
 }
+// REAPER reads the filter synchronously on CBN_EDITCHANGE. Keep a
+// folder chosen from a link or menu out of the editable keyword text.
+void submitQuery(const std::wstring& query,const std::wstring& visible){
+    auto notify=[]{
+        SendMessage(owner,WM_COMMAND,MAKEWPARAM(searchId,CBN_EDITCHANGE),LPARAM(box));
+    };
+#ifdef _WIN32
+    if(edit && query!=visible){
+        if(SendMessage(box,CB_GETCURSEL,0,0)!=CB_ERR || rows->search()!=visible)writeQuery(visible);
+        nativeQuery=&query;
+        notify();
+        nativeQuery=nullptr;
+        return;
+    }
+#endif
+    writeQuery(query);
+    notify();
+    if(query!=visible)writeQuery(visible);
+}
 // Keep REAPER responsible for matching files, search history and ordering.
 // Explicit tag actions must also work with "update only on Enter" enabled.
-void apply(Filter filter,bool force){
+void apply(Filter filter,bool force,bool fromFolder=false){
     if(!box || applying)return;
     applying=true;
     bool different=active.path!=filter.path || active.search!=filter.search ||
         active.previous!=filter.previous;
     if(different && !force)reveal=true;
+    if(fromFolder)folderLocation=rows->location();
+    else if(active.path!=filter.path)folderLocation.clear();
     active=std::move(filter);
     leading(!active.path.empty());
     const auto query=active.query();
@@ -103,18 +132,31 @@ void apply(Filter filter,bool force){
     auto prefix=L"\""+active.path+L"\"";
     bool scoped=observed.compare(0,prefix.size(),prefix)==0 &&
         (observed.size()==prefix.size() || observed[prefix.size()]==L' ');
+    const bool tagOnly=!folderLocation.empty();
+    auto visible=tagOnly?active.prefix()+active.search:query;
     auto last=observed.find_last_not_of(L" \t");
-    bool compose=locked && observed.substr(0,last+1)!=query;
-    if(force || compose || (!active.path.empty() && !scoped && observed!=active.path)){
+    bool compose=locked && observed.substr(0,last+1)!=visible;
+    if(force || compose || tagOnly || (!active.path.empty() && !scoped && observed!=active.path)){
         const bool enter=option(enterOnly);
         if(enter)SendMessage(owner,WM_COMMAND,enterOnly,0);
-        writeQuery(query);
-        SendMessage(owner,WM_COMMAND,MAKEWPARAM(searchId,CBN_EDITCHANGE),LPARAM(box));
+        if(tagOnly && !force && !compose)visible=observed;
+        submitQuery(query,visible);
         if(enter)SendMessage(owner,WM_COMMAND,enterOnly,0);
         observed=rows->search();
     }
     editing=commit=applying=false;
     if(different)refresh();
+}
+void openFolders(){
+    auto folders=rows->databaseFolders();
+    if(!folders)return;
+    auto location=rows->location();
+    auto anchor=folderButton;
+    highlight(nullptr);
+    auto path=chooseDatabaseFolder(anchor,folders->menuRoot());
+    if(path.empty() || !featureEnabled || anchor!=folderButton ||
+       location!=rows->location() || folders!=rows->databaseFolders())return;
+    filterFolder(path);
 }
 void removeTag(int index){
     auto next=active;
@@ -164,10 +206,10 @@ struct Pane {
 } tree,list;
 
 // REAPER puts either the path combo or the search combo immediately after
-// Refresh. Reserve the lock's space only in the field occupying that slot.
-struct LockSlot {
+// Refresh. Reserve both slots even while the database button is hidden.
+struct NavigationSlots {
     HWND h{};
-    int left{},shifted{};
+    int left{},shifted{},side{};
     void moveLeftEdge(RECT r,int x){
         if(r.left==x)return;
         r.left=x;
@@ -196,23 +238,30 @@ struct LockSlot {
         auto refreshButton=bounds(GetDlgItem(owner,40018));
         left=nativeLeft;
         h=field;
-        int side=refreshButton.right-refreshButton.left;
+        side=refreshButton.right-refreshButton.left;
         if(side<=0)side=r.bottom-r.top;
-        bool show=side>0 && r.right-left>side*2 && IsWindowVisible(h);
-        shifted=left+(show?side+1:0);
+        const int inset=2*(side+1);
+        bool show=side>0 && r.right-left>inset+side && IsWindowVisible(h);
+        shifted=left+(show?inset:0);
         moveLeftEdge(r,shifted);
         if(show){
             int top=refreshButton.bottom>refreshButton.top?refreshButton.top:r.top;
             int bottom=refreshButton.bottom>refreshButton.top?refreshButton.bottom:r.bottom;
             int x=refreshButton.right>0 && refreshButton.right<left?refreshButton.right+1:left;
-            RECT dest{x,top,x+side,bottom};
-            auto old=bounds(button);
-            if(old.left!=x || old.right!=dest.right || old.top!=top || old.bottom!=bottom)
-                place(button,dest);
+            for(auto control:{button,folderButton}){
+                RECT dest{x,top,x+side,bottom};
+                auto old=bounds(control);
+                if(control && (old.left!=x || old.right!=dest.right || old.top!=top || old.bottom!=bottom))
+                    place(control,dest);
+                x+=side+1;
+            }
         }
         if(button && bool(IsWindowVisible(button))!=show)ShowWindow(button,show?SW_SHOWNA:SW_HIDE);
+        bool visible=show && hasFolders;
+        if(folderButton && bool(IsWindowVisible(folderButton))!=visible)
+            ShowWindow(folderButton,visible?SW_SHOWNA:SW_HIDE);
     }
-} lockSlot;
+} slots;
 
 #ifdef _WIN32
 // REAPER lays out its children in a batch. Don't paint the lock or tags
@@ -242,12 +291,13 @@ void reserveSpace(HWND h,WINDOWPOS& pos){
         if(!(pos.flags&SWP_NOSIZE))pos.cy-=height;
         return;
     }
-    const int inset=lockSlot.shifted-lockSlot.left;
-    if(!button || inset<=0 || pos.x!=lockSlot.left)return;
-    if(!(pos.flags&SWP_NOSIZE) && pos.cx<=2*(inset-1))return;
+    const int inset=slots.shifted-slots.left;
+    if(!button || inset<=0 || pos.x!=slots.left)return;
+    if(!(pos.flags&SWP_NOSIZE) && pos.cx<=inset+slots.side)return;
     pos.x+=inset;
     if(!(pos.flags&SWP_NOSIZE))pos.cx-=inset;
     moveWithRow(button,pos.y-bounds(button).top);
+    moveWithRow(folderButton,pos.y-bounds(folderButton).top);
 }
 LRESULT CALLBACK layoutProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR){
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,layoutProc,id);
@@ -255,11 +305,33 @@ LRESULT CALLBACK layoutProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_
         reserveSpace(h,*reinterpret_cast<WINDOWPOS*>(l));
     return DefSubclassProc(h,msg,w,l);
 }
+// REAPER installs an ANSI procedure on its UTF-8 combo boxes. The
+// Unicode-only SetWindowSubclass would transcode text before it reaches
+// that procedure. Keep its original message encoding during layout.
+constexpr wchar_t layoutProperty[]=L"Requiem.ComboLayout";
+LRESULT CALLBACK comboLayout(HWND h,UINT msg,WPARAM w,LPARAM l){
+    auto next=reinterpret_cast<WNDPROC>(GetPropW(h,layoutProperty));
+    if(msg==WM_WINDOWPOSCHANGING && l && !arranging && GetParent(h)==owner)
+        reserveSpace(h,*reinterpret_cast<WINDOWPOS*>(l));
+    if(msg==WM_NCDESTROY)RemovePropW(h,layoutProperty);
+    return CallWindowProcA(next,h,msg,w,l);
+}
+void watchCombo(HWND h,bool enable){
+    auto original=GetPropW(h,layoutProperty);
+    auto current=GetWindowLongPtrA(h,GWLP_WNDPROC);
+    if(enable && !original && current){
+        if(SetPropW(h,layoutProperty,HANDLE(current)) &&
+           !SetWindowLongPtrA(h,GWLP_WNDPROC,LONG_PTR(comboLayout)))RemovePropW(h,layoutProperty);
+    }else if(!enable && original && current==LONG_PTR(comboLayout)){
+        if(SetWindowLongPtrA(h,GWLP_WNDPROC,LONG_PTR(original)))RemovePropW(h,layoutProperty);
+    }
+}
 void watchLayout(bool enable){
     if(!owner || !IsWindow(owner))return;
     for(int id:{1000,1001,1002,searchId}){
         if(auto child=GetDlgItem(owner,id)){
-            if(enable)SetWindowSubclass(child,layoutProc,lockId,0);
+            if((id==1002 || id==searchId) && !IsWindowUnicode(child))watchCombo(child,enable);
+            else if(enable)SetWindowSubclass(child,layoutProc,lockId,0);
             else RemoveWindowSubclass(child,layoutProc,lockId);
         }
     }
@@ -361,9 +433,10 @@ void paint(HWND h,HDC dc){
 #endif
     SetBkMode(dc,TRANSPARENT);
     SetTextColor(dc,fg);
-    if(h==button){
-        navigation.colors(area.right,GetCapture()==button?2:hot?1:0,bg,fg);
-        drawLock(dc,area,locked,fg,bg);
+    if(h!=panel){
+        navigation.colors(area.right,GetCapture()==h?2:hot==h?1:0,bg,fg);
+        auto glyph=h==folderButton?Icon::folder:locked?Icon::locked:Icon::unlocked;
+        drawIcon(dc,area,glyph,fg,bg);
     }
     else if(!tags.empty())drawTags(dc,area,bg,fg);
 #ifdef _WIN32
@@ -374,7 +447,8 @@ void paint(HWND h,HDC dc){
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_PRINTCLIENT){paint(h,HDC(w));return 0;}
     if(msg==WM_MOUSELEAVE){
-        if(h==button)highlight(false);else hover(-1);
+        if(h==hot)highlight(nullptr);
+        if(h==panel)hover(-1);
     }
 #else
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
@@ -391,7 +465,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #ifdef _WIN32
         TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,h,0};TrackMouseEvent(&t);
 #endif
-        if(h==button)highlight(true);
+        if(h!=panel)highlight(h);
         else hover(hit(GET_X_LPARAM(l),GET_Y_LPARAM(l),false));
         return 0;
     }
@@ -406,24 +480,30 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         return TRUE;
     }
     if(msg==WM_LBUTTONDOWN){
-        pressed=h==button?0:hit(GET_X_LPARAM(l),GET_Y_LPARAM(l),true);
+        pressed=h!=panel?0:hit(GET_X_LPARAM(l),GET_Y_LPARAM(l),true);
         if(pressed>=0)SetCapture(h);
-        if(h==button)InvalidateRect(button,nullptr,FALSE);
+        if(h!=panel)InvalidateRect(h,nullptr,FALSE);
         return 0;
     }
     if(msg==WM_LBUTTONUP){
         int was=pressed;pressed=-1;
         if(GetCapture()==h)ReleaseCapture();
-        if(h==button){
+        if(h!=panel){
+            InvalidateRect(h,nullptr,FALSE);
             RECT r{};GetClientRect(h,&r);
             POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
-            if(was>=0 && PtInRect(&r,point))toggleLock();
+            if(was>=0 && PtInRect(&r,point)){
+                if(h==button)toggleLock();
+                else if(h==folderButton)openFolders();
+            }
         }else if(was>=0 && was==hit(GET_X_LPARAM(l),GET_Y_LPARAM(l),true))removeTag(was);
         return 0;
     }
     if(msg==WM_CAPTURECHANGED)pressed=-1;
     if(msg==WM_DESTROY && h==panel)panel=nullptr;
     if(msg==WM_DESTROY && h==button)button=nullptr;
+    if(msg==WM_DESTROY && h==folderButton)folderButton=nullptr;
+    if(msg==WM_DESTROY && h==hot)highlight(nullptr);
 #ifdef _WIN32
     return DefSubclassProc(h,msg,w,l);
 #else
@@ -432,7 +512,8 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 }
 HWND create(int id=0){
 #ifdef _WIN32
-    auto h=CreateWindowExW(0,L"Static",id?L"Search within current results":L"",WS_CHILD|SS_NOTIFY,
+    auto title=id==folderId?L"Filter by database folder":id?L"Search within current results":L"";
+    auto h=CreateWindowExW(0,L"Static",title,WS_CHILD|SS_NOTIFY,
         0,0,0,0,owner,HMENU(INT_PTR(id)),nullptr,nullptr);
     if(h && !SetWindowSubclass(h,proc,1,0)){DestroyWindow(h);return nullptr;}
     return h;
@@ -443,10 +524,18 @@ HWND create(int id=0){
 #endif
 }
 #ifdef _WIN32
-HWND edit{};
 // Replacing a selection can start with the same letters as the previous
 // search. Check the native selection before the edit consumes it.
 LRESULT CALLBACK editProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(nativeQuery){
+        if(msg==WM_GETTEXTLENGTH)return LRESULT(nativeQuery->size());
+        if(msg==WM_GETTEXT && w && l){
+            auto out=reinterpret_cast<wchar_t*>(l);
+            auto length=nativeQuery->copy(out,w-1);
+            out[length]=0;
+            return LRESULT(length);
+        }
+    }
     if(locked && !applying && !active.search.empty() &&
        (msg==WM_CHAR || msg==WM_PASTE || msg==EM_REPLACESEL || msg==WM_IME_STARTCOMPOSITION)){
         DWORD begin{},end{};
@@ -463,6 +552,14 @@ int key(MSG* msg,accelerator_register_t*){
         if(focus==box || (focus && GetParent(focus)==box)){
             submitted();
             selectAfterEnter=locked;
+            if(!folderLocation.empty()){
+                editing=true;
+#ifdef _WIN32
+                if(SendMessage(box,CB_GETDROPPEDSTATE,0,0))return 0;
+#endif
+                // Avoid a second, unscoped search of just the edit text.
+                return 1;
+            }
         }
     }
     return 0;
@@ -510,7 +607,7 @@ void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
 void relayout(){
     if(!panel || arranging)return;
     arranging=true;
-    if(button)lockSlot.layout();
+    if(button)slots.layout();
     auto search=bounds(box);
     auto files=list.native(GetDlgItem(owner,1001));
     auto side=tree.native(GetDlgItem(owner,1000));
@@ -532,28 +629,37 @@ void relayout(){
     arranging=false;
 }
 void submitted(){if(box && !applying)commit=true;}
-void command(WPARAM command){
-    if(!box || applying || LOWORD(command)!=searchId)return;
+bool command(WPARAM command){
+    if(!box || applying)return false;
+    if(LOWORD(command)!=searchId){
+        // Refresh rebuilds the native results from the visible keywords.
+        if(LOWORD(command)==40018 && !folderLocation.empty())refreshFolder=true;
+        return false;
+    }
     if(HIWORD(command)==CBN_SELCHANGE){
         fresh=locked;
+        if(!folderLocation.empty())editing=true;
         submitted();
     }
-    if(HIWORD(command)!=CBN_EDITCHANGE || active.path.empty())return;
+    if(HIWORD(command)!=CBN_EDITCHANGE || active.path.empty())return false;
+    // Debounce the edit in update() and submit it with the folder once.
+    if(!folderLocation.empty())return folderLocation==rows->location();
     // Ctrl+A followed by typing replaces the entire native query. Supply
     // the path before REAPER searches, without committing an Enter-only edit.
     auto text=rows->search();
-    if(text.empty() || text.front()==L'"' || absolutePath(text))return;
-    if(text.find(L'"')!=text.npos && !parse(text).path.empty())return;
+    if(text.empty() || text.front()==L'"' || absolutePath(text))return false;
+    if(text.find(L'"')!=text.npos && !parse(text).path.empty())return false;
     if(locked)fresh=true;
     applying=true;
     writeQuery(Filter{active.path,text}.query());
     applying=false;
+    return false;
 }
 void filterFolder(const std::wstring& folder){
     if(!featureEnabled)return;
     auto next=active;
     next.path=folder;
-    apply(std::move(next),true);
+    apply(std::move(next),true,true);
 }
 void update(HWND explorer){
     if(!featureEnabled)return;
@@ -566,6 +672,7 @@ void update(HWND explorer){
         panel=create();
         if(!panel)return;
         button=create(lockId);
+        folderButton=create(folderId);
 #ifdef _WIN32
         watchLayout(true);
         COMBOBOXINFO combo{sizeof(combo)};
@@ -573,12 +680,13 @@ void update(HWND explorer){
             edit=combo.hwndItem;
 #endif
     }
+    hasFolders=bool(rows->databaseFolders());
     relayout();
     if(hot){
         POINT p{};GetCursorPos(&p);
-        if(WindowFromPoint(p)!=button)highlight(false);
+        if(WindowFromPoint(p)!=hot)highlight(nullptr);
         else if(tooltip && !tipVisible && Clock::now()-entered>std::chrono::milliseconds(450)){
-            tooltip("Search within current results",p.x+12,p.y+16,true);
+            tooltip(hot==folderButton?"Filter by database folder":"Search within current results",p.x+12,p.y+16,true);
             tipVisible=true;
         }
     }
@@ -591,6 +699,17 @@ void update(HWND explorer){
 #endif
     if(applying)return;
     auto query=rows->search();
+    if(!folderLocation.empty() && folderLocation!=rows->location()){
+        // Folder links and menu selections belong to a specific database.
+        folderLocation.clear();
+        if(query==observed)removeTag(0);
+        else {active.path.clear();refresh();}
+        query=rows->search();
+    }
+    if(refreshFolder){
+        refreshFolder=false;
+        if(!folderLocation.empty() && query==observed && !editing)apply(active,true);
+    }
     auto now=Clock::now();
     bool enteredQuery=selectAfterEnter;
     selectAfterEnter=false;
@@ -606,6 +725,12 @@ void update(HWND explorer){
         if(GetFocus()==box || IsChild(box,GetFocus()))SendMessage(box,CB_SETEDITSEL,0,MAKELPARAM(0,-1));
 #endif
     };
+#ifdef _WIN32
+    // Enter can reselect the same history entry without changing its text.
+    // Reapply the folder if the native search ran on keywords alone.
+    if(commit && !folderLocation.empty() && SendMessage(box,CB_GETCURSEL,0,0)!=CB_ERR)
+        editing=true;
+#endif
     if(!editing){commit=false;prepareNext();return;}
     bool ready=initial || commit || query.empty() ||
         (!option(enterOnly) && now-changed>=std::chrono::milliseconds(140));
@@ -632,8 +757,12 @@ void detach(){
     if(edit && IsWindow(edit))RemoveWindowSubclass(edit,editProc,1);
     edit=nullptr;
 #endif
-    highlight(false);
-    lockSlot.restore();
+    highlight(nullptr);
+    if(folderButton && IsWindow(folderButton))DestroyWindow(folderButton);
+    folderButton=nullptr;
+    hasFolders=false;
+    folderLocation.clear();
+    slots.restore();
     if(button && IsWindow(button))DestroyWindow(button);
     button=nullptr;
     locked=fresh=selectAfterEnter=reveal=false;
@@ -645,7 +774,7 @@ void detach(){
     box=owner=nullptr;
     active={};tags={};observed.clear();
     hovered=pressed=-1;
-    commit=editing=arranging=restoreLeading=false;
+    commit=editing=arranging=restoreLeading=refreshFolder=false;
 }
 void shutdown(){
     listenForEnter(false);
