@@ -10,9 +10,21 @@ On macOS, undock Media Explorer and give it focus to see the menu at the top of 
 
 ## Sidebar
 
-### Artwork in the right sidebar
+### Right sidebar
 
-Choose **Requiem → Show right sidebar** to browse covers in the current file list, even when the Artwork column is hidden. The sidebar is off by default. It loads covers in batches while visible, pauses while you drag the divider and cancels pending work when closed. Drag its left edge to change the number of columns. Requiem remembers the width. Each cover fits inside a 160 × 160 px cell with its original proportions. Cells and outer edges have 5 px of spacing.
+Choose **Requiem → Show right sidebar** to open the sidebar. It is off by default and opens on **Metadata** the first time. Requiem remembers the selected tab and the width you set by dragging the left edge.
+
+#### Metadata
+
+Select a file to see its cover and the values of its visible columns. The cover fits inside 130 × 130 px and leaves no gap when missing. Title, format, channels, bitrate or bit depth, length, artist, album and the full folder path appear first. Other columns follow the list order, including Category, SubCategory and CatID if present. Empty values are skipped. Long paths wrap onto additional lines.
+
+Click **Pathname** to filter by the file’s folder. With search tags enabled, the new folder replaces the existing **Pathname** tag. The 300 px limit applies only to the tag. The sidebar shows the full folder path under **Pathname** and the file name separately.
+
+Click another field’s value to filter the list. With search tags enabled, the value appears as a removable tag alongside the current folder, UCS and keyword filters. Clicking another value replaces the metadata tag. For technical fields that REAPER cannot search directly, Requiem checks the current rows in batches. If the resulting file filter is too long for REAPER, the previous results stay in place.
+
+#### Artwork
+
+Browse covers in the current file list, even when the Artwork column is hidden. Only the active Artwork tab scans the list. It loads covers in batches and pauses while you drag the divider. The grid adapts to the sidebar width. Each cover fits inside a 160 × 160 px cell with its original proportions. Cells and outer edges have 5 px of spacing.
 
 Each distinct cover appears once, in file list order. Click a cover to open the folder of its first matching file. In a database, this filters the current database by folder and keeps other filters. With search tags enabled, the folder appears as a **Pathname** tag. In a regular folder, the browser enters the directory directly. The current preview stays loaded.
 
@@ -51,9 +63,9 @@ The tag bar shows one **CatID** or **Category** tag. Selecting another entry rep
 
 ### My Computer (Windows)
 
-**Requiem → Show drives under My Computer** is on by default. Click **My Computer** to expand the drive list without changing the current folder. Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the label is unavailable, only the drive letter and root path appear.
+Click **My Computer** to list drives in REAPER’s file list. **Requiem → Show drives under My Computer** is on by default and adds an arrow beside the shortcut. Click the arrow to expand or collapse the drive tree without changing the current folder.
 
-Click an arrow to expand or collapse a branch. Click a drive or folder name to open it in the file list. Turn the option off to restore REAPER’s original My Computer shortcut. Requiem remembers the setting across restarts.
+Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the label is unavailable, only the root path appears. Click a drive or folder name to open it in the file list. Turning the option off hides the tree. Requiem remembers the setting across restarts.
 
 ## File list
 
@@ -65,7 +77,7 @@ The row below the search box shows the active filters. By default, the lock besi
 
 Click the lock to turn on **Search within current results**. Enter a keyword, then replace the search box contents with the next one. Each search adds a tag. For example, searching for `magic` and then `attack` finds files matching either term (`magic OR attack`). Unlocking clears all filters, including the path.
 
-The **Pathname** tag limits all keywords to one folder and its subfolders. When you select a folder from the preview path or the database folder menu, its path appears only in the tag. The search box stays available for keywords. Changing keywords keeps the path active. Hover over a tag and click **×** to remove just that condition. Use the mouse wheel over the row to reach tags that don't fit.
+The **Pathname** tag limits all keywords to one folder and its subfolders. The tag is at most 300 px wide. Long paths show `...` on the left so the last folders stay visible. The filter uses the full path. When you select a folder from the preview path or the database folder menu, its path appears only in the tag. The search box stays available for keywords. Changing keywords keeps the path active. Hover over a tag and click **×** to remove just that condition. Use the mouse wheel over the row to reach tags that don't fit.
 
 ### Filter by database folder
 

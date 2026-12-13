@@ -26,6 +26,7 @@ void paint(HDC dc,const Image& image,RECT dest);
 void init(void* (*get)(const char*));
 void visible(const std::vector<std::wstring>& paths);
 void preview(const std::wstring& path);
+void metadata(const std::wstring& path);
 Picture find(const std::wstring& path);
 // Scan ordered batches below preview and viewport work. Only the paths of
 // distinct covers survive eviction of the underlying thumbnail.

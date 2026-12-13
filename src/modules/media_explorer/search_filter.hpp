@@ -13,6 +13,11 @@ struct Filter {
     struct UcsScope {
         std::wstring label,expression,compact;
     } ucs{};
+    struct MetadataScope {
+        std::wstring label,expression;
+        int searchField{};
+        bool leadingPath{};
+    } metadata{};
     std::wstring prefix() const {
         std::wstring s;
         for(const auto& term:previous)s+=term+L" OR ";
@@ -26,14 +31,19 @@ struct Filter {
         if(!ucs.expression.empty()){
             if(!scope.empty())scope+=L' ';
             // Leave space for the keyword group, the path and the terminator.
-            auto size=scope.size()+ucs.expression.size()+(words.empty()?0:words.size()+5);
+            auto size=scope.size()+ucs.expression.size()+(metadata.expression.empty()?0:metadata.expression.size()+1)+
+                      (words.empty()?0:words.size()+5);
             scope+=size>=512 && !ucs.compact.empty()?ucs.compact:ucs.expression;
+        }
+        if(!metadata.expression.empty()){
+            if(!scope.empty())scope+=L' ';
+            scope+=metadata.expression;
         }
         if(scope.empty())return words;
         if(words.empty())return scope;
         // Spaces inside parentheses are significant to REAPER. Both scopes
         // must apply to every alternative, including a manually typed OR.
-        if(grouped() || !ucs.expression.empty())return scope+L" ( "+words+L" )";
+        if(grouped() || !ucs.expression.empty() || !metadata.expression.empty())return scope+L" ( "+words+L" )";
         return scope+L" "+words;
     }
     void remove(size_t index){
@@ -43,6 +53,10 @@ struct Filter {
         }
         if(!ucs.expression.empty()){
             if(!index){ucs={};return;}
+            --index;
+        }
+        if(!metadata.label.empty()){
+            if(!index){metadata={};return;}
             --index;
         }
         if(index<previous.size())previous.erase(previous.begin()+index);
@@ -87,6 +101,23 @@ inline bool absolutePath(std::wstring_view s){
     if(s.front()==L'/' || s.substr(0,2)==L"\\\\")return true;
     return s.size()>=3 && s[1]==L':' && (s[2]==L'\\' || s[2]==L'/') &&
         ((s[0]>=L'a' && s[0]<=L'z') || (s[0]>=L'A' && s[0]<=L'Z'));
+}
+// Shorten only the painted label. The filter always retains its complete
+// value. The supplied measure uses the current search box font.
+constexpr int pathTagWidth=300;
+template<class Measure>
+std::wstring pathLabel(const std::wstring& label,int width,Measure measure){
+    if(measure(label)<=width)return label;
+    std::wstring prefix=L"Pathname: ...";
+    if(measure(prefix)>width-40)prefix=L"...";
+    size_t lo=std::wstring_view(L"Pathname: ").size(),hi=label.size();
+    while(lo<hi){
+        size_t mid=lo+(hi-lo)/2;
+        if(measure(prefix+label.substr(mid))<=width)hi=mid;
+        else lo=mid+1;
+    }
+    if(lo<label.size() && label[lo]>=0xdc00 && label[lo]<=0xdfff)++lo;
+    return prefix+label.substr(lo);
 }
 inline Filter parse(std::wstring_view text){
     constexpr auto spaces=L" \t\r\n";

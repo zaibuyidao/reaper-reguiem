@@ -67,7 +67,7 @@ struct Cache {
     std::unique_ptr<Order> prepared,resume;
     bool start{},complete{},lastBatch{};
     Key sortKey{},generation{};
-    std::wstring previewPath;
+    std::wstring previewPath,metadataPath;
     bool stop{},dirty{},galleryActive{};
     uint64_t serial{};
     std::vector<unsigned char> lastBytes;
@@ -152,6 +152,7 @@ struct Cache {
             Track task;
             bool scanning=false,tile=false;
             if(!previewPath.empty() && due(previewPath))task.path=previewPath;
+            else if(!metadataPath.empty() && due(metadataPath))task.path=metadataPath;
             else if(auto it=std::find_if(wanted.begin(),wanted.end(),due);it!=wanted.end())task.path=*it;
             else if(galleryActive){
                 if(start){
@@ -252,7 +253,7 @@ struct Cache {
                 }
                 if(galleryActive && idle && nextReview<=now+std::chrono::seconds(1))
                     wake.wait_until(lock,nextReview);
-                else if(previewPath.empty() && wanted.empty() && !galleryActive)wake.wait(lock);
+                else if(previewPath.empty() && metadataPath.empty() && wanted.empty() && !galleryActive)wake.wait(lock);
                 else wake.wait_for(lock,std::chrono::seconds(1));
                 continue;
             }
@@ -311,7 +312,7 @@ struct Cache {
             if(entries.size()>640){
                 auto victim=entries.end();
                 for(auto it=entries.begin();it!=entries.end();++it)
-                    if(it->first!=previewPath && (victim==entries.end() || it->second.lastUse<victim->second.lastUse) &&
+                    if(it->first!=previewPath && it->first!=metadataPath && (victim==entries.end() || it->second.lastUse<victim->second.lastUse) &&
                        std::find(wanted.begin(),wanted.end(),it->first)==wanted.end() &&
                        std::none_of(viewport.begin(),viewport.end(),[&](const Track& t){return t.path==it->first;}))victim=it;
                 if(victim!=entries.end())entries.erase(victim);
@@ -350,6 +351,13 @@ void preview(const std::wstring& path) {
     std::lock_guard lock(cache->mutex);
     if(cache->previewPath==path)return;
     cache->previewPath=path;
+    cache->wake.notify_one();
+}
+void metadata(const std::wstring& path){
+    if(!ready(!path.empty()))return;
+    std::lock_guard lock(cache->mutex);
+    if(cache->metadataPath==path)return;
+    cache->metadataPath=path;
     cache->wake.notify_one();
 }
 void setGalleryActive(bool active){

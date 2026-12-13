@@ -15,6 +15,8 @@ void update(HWND explorer);
 void relayout();
 bool command(WPARAM command);
 void submitted();
+bool filterMetadata(HWND explorer,int searchField,bool needsPath,
+                    const std::wstring& label,const std::wstring& expression);
 void filterFolder(HWND explorer,const std::wstring& folder);
 void filterUcs(const ucs::Category& category,const ucs::SubCategory* child);
 void detach();

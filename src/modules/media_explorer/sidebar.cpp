@@ -396,7 +396,7 @@ bool create(){
         0,0,0,0,side.owner,HMENU(INT_PTR(panelId)),nullptr,nullptr);
     if(!side.panel || !SetWindowSubclass(side.panel,proc,1,0))return false;
     auto child=[](int id,const wchar_t* type,const wchar_t* label,DWORD style){
-        auto h=CreateWindowExW(0,type,label,WS_CHILD|style,0,0,1,1,
+        auto h=CreateWindowExW(id==editId?WS_EX_CLIENTEDGE:0,type,label,WS_CHILD|style,0,0,1,1,
                                side.panel,HMENU(INT_PTR(id)),nullptr,nullptr);
         auto font=SendMessage(GetDlgItem(side.owner,1015),WM_GETFONT,0,0);
         SendMessage(h,WM_SETFONT,font?font:LRESULT(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
@@ -410,7 +410,7 @@ bool create(){
     constexpr auto tab=WS_TABSTOP|BS_PUSHBUTTON;
     side.peek=child(peekId,L"Button",L"PeekTree",tab);
     side.ucs=child(ucsId,L"Button",L"UCS",tab);
-    side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER);
+    side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL);
     side.clear=child(clearId,L"Button",L"Clear",WS_TABSTOP);
     side.fold=child(foldId,L"Button",L"Fold",WS_TABSTOP);
     side.message=child(messageId,L"Static",L"",SS_CENTER|SS_NOPREFIX);

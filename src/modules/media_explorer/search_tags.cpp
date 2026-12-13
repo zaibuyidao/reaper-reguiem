@@ -37,12 +37,14 @@ NavigationTheme navigation;
 bool locked{},tipVisible{},fresh{},selectAfterEnter{};
 Clock::time_point entered{};
 Filter active;
+int restoreField{};
 std::wstring observed;
 bool applying{},restoreLeading{},commit{},editing{},arranging{},refreshScope{};
 Clock::time_point changed{};
 int hovered=-1,pressed=-1;
 struct Tag {
     std::wstring label;
+    bool path=false;
     RECT rect{};
 };
 std::vector<Tag> tags;
@@ -64,8 +66,9 @@ void hover(int i){
 }
 void refresh(){
     tags.clear();
-    if(!active.path.empty())tags.push_back({L"Pathname: "+active.path});
+    if(!active.path.empty())tags.push_back({L"Pathname: "+active.path,true});
     if(!active.ucs.label.empty())tags.push_back({active.ucs.label});
+    if(!active.metadata.label.empty())tags.push_back({active.metadata.label});
     for(const auto& term:active.previous)tags.push_back({L"Search: "+term});
     if(!active.search.empty())tags.push_back({L"Search: "+active.search});
     hovered=pressed=-1;
@@ -82,6 +85,20 @@ void leading(bool required){
     }else if(!required && restoreLeading){
         restoreLeading=false;
         if(option(leadingPath))SendMessage(owner,WM_COMMAND,leadingPath,0);
+    }
+}
+// Only enable a disabled native field for the lifetime of its chip.
+void searchFields(){
+    leading(!active.path.empty() || active.metadata.leadingPath);
+    int field=active.metadata.searchField;
+    if(!owner || !IsWindow(owner) || !toggle){restoreField=0;return;}
+    if(restoreField && restoreField!=field){
+        if(option(restoreField))SendMessage(owner,WM_COMMAND,restoreField,0);
+        restoreField=0;
+    }
+    if(field && toggle(32063,field)==0){
+        restoreField=field;
+        SendMessage(owner,WM_COMMAND,field,0);
     }
 }
 void writeQuery(const std::wstring& query){
@@ -125,12 +142,13 @@ void apply(Filter filter,bool force,bool fromDatabase=false){
     applying=true;
     bool different=active.path!=filter.path || active.search!=filter.search ||
         active.previous!=filter.previous || active.ucs.expression!=filter.ucs.expression ||
-        active.ucs.label!=filter.ucs.label;
+        active.ucs.label!=filter.ucs.label || active.metadata.label!=filter.metadata.label ||
+        active.metadata.expression!=filter.metadata.expression;
     if(different && !force)reveal=true;
     if(fromDatabase)scopeLocation=rows->location();
-    else if(filter.ucs.expression.empty() && (filter.path.empty() || active.path!=filter.path))scopeLocation.clear();
+    else if(filter.metadata.label.empty() && filter.ucs.expression.empty() && (filter.path.empty() || active.path!=filter.path))scopeLocation.clear();
     active=std::move(filter);
-    leading(!active.path.empty());
+    searchFields();
     const auto query=active.query();
     // Leave the native edit alone while typing a valid combined expression.
     // In particular a trailing space is often the start of the next word.
@@ -371,11 +389,15 @@ void drawTags(HDC dc,const RECT& area,int bg,int fg){
     // minimum readable chip widths no longer fit on one line.
     int available=std::max(0,int(area.right)-gap*(int(tags.size())-1));
     int cap=std::min(int(area.right),std::max(height*6,available/int(tags.size())));
+    auto measure=[&](const std::wstring& value){
+        RECT text{};
+        drawText(dc,value,text,DT_CALCRECT);
+        return int(text.right-text.left);
+    };
     std::vector<int> widths;
     for(auto& tag:tags){
-        RECT text{};
-        drawText(dc,tag.label,text,DT_CALCRECT);
-        int width=text.right-text.left+height+height/2;
+        int width=measure(tag.label)+height+height/2;
+        if(tag.path)width=std::min(width,pathTagWidth);
         widths.push_back(width);
         total+=std::min(width,cap);
     }
@@ -404,7 +426,11 @@ void drawTags(HDC dc,const RECT& area,int bg,int fg){
         SelectObject(dc,oldPen);SelectObject(dc,oldBrush);
         DeleteObject(pen);DeleteObject(fill);
         RECT text{r.left+height/2,0,r.right-height,area.bottom};
-        if(text.right>text.left)drawText(dc,tags[i].label,text,DT_END_ELLIPSIS);
+        if(text.right>text.left){
+            const auto& tag=tags[i];
+            if(tag.path)drawText(dc,pathLabel(tag.label,text.right-text.left,measure),text,DT_END_ELLIPSIS);
+            else drawText(dc,tag.label,text,DT_END_ELLIPSIS);
+        }
         if(i==hovered){
             int cx=r.right-height/2,cy=height/2,d=std::max(2,height/7);
             auto stroke=CreatePen(0,std::max(1,height/14),fg);
@@ -594,7 +620,7 @@ void toggleEnabled(HWND explorer){
     // Remove the extension's scope and locked terms before handing control
     // back to REAPER. Leave an ordinary, unlocked keyword search intact.
     if(locked)apply({},true);
-    else if(!active.path.empty() || !active.ucs.expression.empty())apply({{},active.search},true);
+    else if(!active.path.empty() || !active.ucs.expression.empty() || !active.metadata.label.empty())apply({{},active.search},true);
     detach();
 }
 void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
@@ -686,6 +712,23 @@ void filterUcs(const ucs::Category& category,const ucs::SubCategory* child){
     scroll=0;
     apply(std::move(next),true,true);
 }
+bool filterMetadata(HWND explorer,int searchField,bool needsPath,
+                    const std::wstring& label,const std::wstring& expression){
+    if(!featureEnabled){
+        owner=explorer;
+        box=GetDlgItem(owner,searchId);
+        if(!box || expression.empty() || silence::utf8(expression).size()>=512)return false;
+        apply({{},expression},true);
+        return true;
+    }
+    if(!panel || owner!=explorer)return false;
+    auto next=active;
+    next.metadata={label,expression,searchField,needsPath};
+    if(silence::utf8(next.query()).size()>=512)return false;
+    scroll=0;
+    apply(std::move(next),true,true);
+    return true;
+}
 void filterFolder(HWND explorer,const std::wstring& folder){
     // With tags off, use an ordinary editable native search. No hidden
     // scope, lock or additional controls are required for the gallery.
@@ -744,8 +787,9 @@ void update(HWND explorer){
         auto next=active;
         next.path.clear();
         next.ucs={};
+        next.metadata={};
         if(query==observed)apply(std::move(next),true);
-        else {active=std::move(next);refresh();}
+        else {active=std::move(next);searchFields();refresh();}
         query=rows->search();
     }
     if(refreshScope){
@@ -780,6 +824,7 @@ void update(HWND explorer){
     if(!ready)return;
     auto next=parse(query);
     next.ucs=active.ucs;
+    next.metadata=active.metadata;
     if(next.path.empty() && !active.path.empty()){
         next.path=active.path;
         // Backspacing into the quoted path must not turn a partial path
@@ -813,9 +858,10 @@ void detach(){
     if(panel && IsWindow(panel))DestroyWindow(panel);
     panel=nullptr;
     list.restore();tree.restore();
-    leading(false);
+    active={};
+    searchFields();
     box=owner=nullptr;
-    active={};tags={};observed.clear();
+    tags={};observed.clear();
     hovered=pressed=-1;
     commit=editing=arranging=restoreLeading=refreshScope=false;
 }

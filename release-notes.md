@@ -1,5 +1,13 @@
 # Requiem release notes
 
+## 0.0.16
+
+- The right sidebar now has **Metadata** and **Artwork** tabs. It opens on Metadata the first time and remembers your last tab.
+- **Metadata** shows the selected file’s cover and non-empty values from visible columns, including UCS fields. Click a value to filter the list.
+- Click **Pathname** to filter by the file’s folder. The new path replaces the previous tag. Only the tag is limited to 300 px, keeping the end of long paths visible. Metadata shows the full folder path separately from the file name.
+- On Windows, file list grid lines stay thin when reopening Media Explorer or switching databases. The UCS search box uses the native focus border.
+- Clicking **My Computer** on Windows lists drives in the file list again. Use the arrow to expand or collapse the sidebar tree.
+
 ## 0.0.15
 
 - Added **Requiem → Show right sidebar**. Drag the divider to resize the cover grid. Each cover appears once, in file list order.

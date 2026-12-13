@@ -53,7 +53,6 @@ HWND explorer{}, list{};
 HMENU explorerMenuBar{}, waveformMenu{};
 int& waveColumn=waveform.index;
 DWORD addedListStyles{};
-COLORREF nativeGrid=CLR_INVALID;
 
 bool changing{}, dirty = true, refreshPending{}, disabled{}, auditionReady{}, skipSilence=true;
 bool peaksNeedRows{};
@@ -607,51 +606,41 @@ void drawRow(HDC dc,int row,COLORREF fg,const RECT* clip=nullptr) {
     if(auto item=display(row))if(auto pic=covers::find(item->path))
         covers::paint(dc,*pic,covers::fitCell(r,pic->w,pic->h));
 }
-// REAPER's Windows dark mode draws its own dividers and overrides genlist_grid.
-// Read an intact edge before adding any lines. Keep the last result when a
-// narrow repaint (e.g. the playback cursor) doesn't include a divider.
+// REAPER's Windows dark mode can override the theme's list palette without
+// changing genlist_grid. Use the live control colors even on an entirely
+// selected list. A clipped or incomplete paint is never a palette sample.
+COLORREF fileGridColor() {
+    const auto bg=listColor(ListView_GetBkColor(list),COLOR_WINDOW);
+    const auto fg=listColor(ListView_GetTextColor(list),COLOR_WINDOWTEXT);
+    const int paper=getThemeColor?getThemeColor("genlist_bg",0):-1;
+    const int grid=getThemeColor?getThemeColor("genlist_grid",0):-1;
+    auto brightness=[](COLORREF c){return 30*GetRValue(c)+59*GetGValue(c)+11*GetBValue(c);};
+    if(grid>=0 && (COLORREF(paper)==bg || brightness(bg)>=brightness(fg)))
+        return COLORREF(grid);
+    // Match the native divider contrast (#2b2b2b / #dddddd -> #4b4b4b).
+    auto mix=[](int a,int b){return (82*a+18*b+50)/100;};
+    return RGB(mix(GetRValue(bg),GetRValue(fg)),mix(GetGValue(bg),GetGValue(fg)),
+               mix(GetBValue(bg),GetBValue(fg)));
+}
 void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
     if(first>=end || !details(list) || (ListView_GetExtendedListViewStyle(list)&LVS_EX_GRIDLINES))return;
     RECT row{},last{};
     if(!ListView_GetItemRect(list,first,&row,LVIR_BOUNDS) ||
        !ListView_GetItemRect(list,end-1,&last,LVIR_BOUNDS))return;
+    auto brush=CreateSolidBrush(fileGridColor());
+    if(!brush)return;
     auto hd=header();
     const int count=Header_GetItemCount(hd);
-    const int y=row.top+2;
-    bool sample=!right_sidebar::dragging() && y>=clip.top && y+2<clip.bottom;
-    std::vector<int> edges;
     for(int i=0;i<count;++i){
         RECT col{};
-        const auto index=Header_OrderToIndex(hd,i);
-        if(!Header_GetItemRect(hd,index,&col) || col.right<=col.left)continue;
-        // During horizontal scrolling the list can paint before its header
-        // moves. Use the current row origin with the header's column widths.
-        const int x=row.left+col.right;
-        if(x>clip.right)break;
-        if(x<=clip.left)continue;
-        // A full-width cover can reach the edge and resemble a divider.
-        if(sample && index!=artwork.index && x-3>=clip.left && col.right-col.left>=6){
-            auto bg=GetPixel(dc,x-3,y);
-            if(bg!=CLR_INVALID){
-                sample=false;
-                nativeGrid=CLR_INVALID;
-                for(int edge:{x-2,x-1}){
-                    auto c=GetPixel(dc,edge,y);
-                    if(c!=bg && c!=CLR_INVALID && c==GetPixel(dc,edge,y+2)){
-                        nativeGrid=c;
-                        break;
-                    }
-                }
-            }
-        }
-        if(!sample && nativeGrid!=CLR_INVALID)break;
-        edges.push_back(x);
-    }
-    const int themed=getThemeColor?getThemeColor("genlist_grid",0):-1;
-    auto brush=CreateSolidBrush(nativeGrid!=CLR_INVALID?nativeGrid:
-                                themed<0?GetSysColor(COLOR_3DSHADOW):COLORREF(themed));
-    if(nativeGrid==CLR_INVALID)for(int x:edges){
-        RECT line{x-1,row.top,x,last.bottom};
+        if(!Header_GetItemRect(hd,Header_OrderToIndex(hd,i),&col) || col.right-col.left<2)continue;
+        // The native divider is two pixels before the exclusive cell end.
+        // Keep this position even when selection hides it. The header itself
+        // can lag behind the row origin during horizontal scrolling.
+        const int x=row.left+col.right-2;
+        if(x>=clip.right)break;
+        if(x<clip.left)continue;
+        RECT line{x,row.top,x+1,last.bottom};
         FillRect(dc,&line,brush);
     }
     for(int i=first;i<end;++i){
@@ -908,7 +897,6 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
         return result;
     }
     if(!changing) {
-        if(m==WM_THEMECHANGED || m==WM_SYSCOLORCHANGE)nativeGrid=CLR_INVALID;
         if(m==WM_NOTIFY && l && setSetting && anyColumn()) {
             auto* n=reinterpret_cast<NMHEADERW*>(l);
             if(n->hdr.hwndFrom==header() && extensionAt(n->iItem) &&
@@ -985,7 +973,6 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
-    nativeGrid=CLR_INVALID;
     right_sidebar::detach();
     computer_tree::detach();
     sidebar::detach();

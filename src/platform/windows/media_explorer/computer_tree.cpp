@@ -62,10 +62,12 @@ LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PT
                 toggle(item);
                 return 0;
             }
-            if(ours(item) && (hit.flags&TVHT_ONITEM)){
+            // REAPER owns the My Computer shortcut. Only our added children
+            // need custom navigation when their labels are clicked.
+            if(paths.count(item) && (hit.flags&TVHT_ONITEM)){
                 SetFocus(h);
                 TreeView_SelectItem(h,item);
-                if(msg==WM_LBUTTONDBLCLK && item!=root)
+                if(msg==WM_LBUTTONDBLCLK)
                     toggle(item);
                 else pending=item;
                 return 0;
@@ -74,7 +76,7 @@ LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PT
         if(msg==WM_KEYDOWN){
             auto item=TreeView_GetSelection(h);
             if(ours(item)){
-                if(w==VK_RETURN){pending=item;return 0;}
+                if(w==VK_RETURN && item!=root){pending=item;return 0;}
                 if(w==VK_LEFT && expanded(item)){
                     toggle(item);
                     return 0;
@@ -182,10 +184,6 @@ void complete(){
 }
 void activate(HTREEITEM item){
     if(!item || TreeView_GetSelection(tree)!=item)return;
-    if(item==root){
-        TreeView_Expand(tree,root,TVE_EXPAND);
-        return;
-    }
     auto found=paths.find(item);
     if(found==paths.end() || found->second.empty())return;
     auto path=silence::utf8(found->second);
@@ -225,10 +223,10 @@ bool notify(const NMHDR& hdr){
     auto& tv=reinterpret_cast<const NMTREEVIEWW&>(hdr);
     switch(hdr.code){
     case TVN_SELCHANGINGA:case TVN_SELCHANGINGW:
-        return ours(tv.itemNew.hItem);
+        return paths.count(tv.itemNew.hItem)!=0;
     case TVN_ITEMCHANGINGA:case TVN_ITEMCHANGINGW:
     case TVN_ITEMCHANGEDA:case TVN_ITEMCHANGEDW:
-        return ours(reinterpret_cast<const NMTVITEMCHANGE&>(hdr).hItem);
+        return paths.count(reinterpret_cast<const NMTVITEMCHANGE&>(hdr).hItem)!=0;
     case TVN_DELETEITEMA:case TVN_DELETEITEMW:{
         auto item=tv.itemOld.hItem;
         if(pending==item)pending=nullptr;
@@ -256,8 +254,8 @@ bool notify(const NMHDR& hdr){
     case TVN_SELCHANGEDA:case TVN_SELCHANGEDW:{
         auto item=tv.itemNew.hItem;
         pending=nullptr;
-        if(!ours(item))return false;
-        if(!changing && tv.action==TVC_BYKEYBOARD && item!=root)pending=item;
+        if(!paths.count(item))return false;
+        if(!changing && tv.action==TVC_BYKEYBOARD)pending=item;
         return true;
     }
     }

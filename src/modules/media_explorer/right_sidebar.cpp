@@ -5,6 +5,7 @@
 #include <uxtheme.h>
 #endif
 #include "right_sidebar.hpp"
+#include "metadata_panel.hpp"
 #include "artwork.hpp"
 #include "rows.hpp"
 #include "preview_io.hpp"
@@ -20,8 +21,11 @@ namespace {
 using Clock=std::chrono::steady_clock;
 constexpr char shownKey[]="ShowRightSidebar",widthKey[]="RightSidebarWidth";
 constexpr int panelId=0x72e0,splitId=panelId+1,divider=5,frame=1;
+constexpr int tabId=panelId+2,metaId=tabId+1,artId=tabId+2;
+constexpr char pageKey[]="RightSidebarPage";
 constexpr int cell=160,gap=5,pitch=cell+gap;
-bool shown{};
+bool shown{},showMetadata{};
+MetadataPanel metadata;
 int preferred{};
 void (*save)(const char*,const char*,const char*,bool){};
 int (*theme)(const char*,int){};
@@ -48,7 +52,7 @@ covers::Key orderKey([[maybe_unused]] HWND list){
     return 0;
 }
 
-struct Gallery {
+struct Gallery : Viewport {
     std::vector<covers::Track> paths;
     std::vector<covers::Picture> tiles;
     std::vector<covers::Track> visible;
@@ -59,7 +63,7 @@ struct Gallery {
     std::wstring query;
     uint64_t version{},sort{};
     Clock::time_point nextCheck{};
-    int count=-1,next{},first{},offset{},limit{},columns=1,height{},width{},header=22;
+    int count=-1,next{},first{},columns=1;
     bool invalid=true,active=false;
     void activate(bool show){
         if(active==show)return;
@@ -158,11 +162,7 @@ struct Gallery {
     void geometry(HWND panel,bool scanning=false){
         RECT r{};
         GetClientRect(panel,&r);
-        height=std::max(1,int(r.bottom)-header-frame);
-        width=r.right-2*frame;
-#ifndef _WIN32
-        width-=scrollWidth();
-#endif
+        size(panel);
         int cols=std::max(1,(width-gap)/pitch);
         if(cols!=columns){
             // Keep the first visible cover in view as the grid reflows.
@@ -170,15 +170,7 @@ struct Gallery {
             columns=cols;
         }
         int lines=(int(paths.size())+columns-1)/columns;
-        limit=std::max(0,lines*pitch+gap-height);
-        offset=std::clamp(offset,0,limit);
-#ifdef _WIN32
-        SCROLLINFO si{sizeof(si),SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL};
-        si.nMax=limit+height-1;
-        si.nPage=height;
-        si.nPos=offset;
-        SetScrollInfo(panel,SB_VERT,&si,TRUE);
-#endif
+        extent(panel,lines*pitch+gap);
         first=std::min(int(paths.size()),offset/pitch*columns);
         int last=std::min(int(paths.size()),((offset+height+pitch-1)/pitch)*columns);
         if(!visible.empty() && last-first==int(visible.size()) &&
@@ -214,17 +206,45 @@ struct Gallery {
         }
         return changed;
     }
-#ifndef _WIN32
-    RECT thumb() const {
-        int length=std::min(height,std::max(18,int(double(height)*height/(height+limit))));
-        int top=header+(limit?int(double(offset)*(height-length)/limit):0);
-        return {frame+width+2,top,frame+width+scrollWidth()-2,top+length};
-    }
-#endif
 } gallery;
 
+Viewport& view(){
+    return showMetadata?static_cast<Viewport&>(metadata):static_cast<Viewport&>(gallery);
+}
+}
+void Viewport::size(HWND panel){
+    RECT r{};
+    GetClientRect(panel,&r);
+    height=std::max(1,int(r.bottom)-header-frame);
+    width=r.right-2*frame;
+#ifndef _WIN32
+    width-=scrollWidth();
+#endif
+}
+void Viewport::extent(HWND panel,int pixels){
+    limit=std::max(0,pixels-height);
+    offset=std::clamp(offset,0,limit);
+#ifdef _WIN32
+    SCROLLINFO si{sizeof(si),SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL};
+    si.nMax=limit+height-1;
+    si.nPage=height;
+    si.nPos=offset;
+    SetScrollInfo(panel,SB_VERT,&si,TRUE);
+#else
+    (void)panel;
+#endif
+}
+#ifndef _WIN32
+RECT Viewport::thumb() const {
+    int length=std::min(height,std::max(18,int(double(height)*height/(height+limit))));
+    int top=header+(limit?int(double(offset)*(height-length)/limit):0);
+    return {frame+width+2,top,frame+width+scrollWidth()-2,top+length};
+}
+#endif
+namespace {
+
 struct Pane {
-    HWND owner{},list{},panel{},split{};
+    HWND owner{},list{},panel{},split{},tabs{},meta{},art{};
     int right{},inset{},anchor{},bg=-1,fg=-1,back=-1;
     bool arranging{},dragging{};
     std::wstring pressed;
@@ -322,8 +342,8 @@ struct DragBuffer {
 
 // Commit all three sibling rectangles together. Moving the list first lets
 // it scroll pixels through the old divider and the gallery's old bounds.
-bool moveDivider(const RECT& list,const RECT& split,const RECT& panel){
-    auto batch=BeginDeferWindowPos(3);
+bool moveDivider(const RECT& list,const RECT& split,const RECT& panel,const RECT& tabs){
+    auto batch=BeginDeferWindowPos(4);
     auto add=[&](HWND h,const RECT& r){
         if(batch)batch=DeferWindowPos(batch,h,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
                                      SWP_NOZORDER|SWP_NOACTIVATE|(h==pane.list?SWP_NOREDRAW:SWP_NOCOPYBITS));
@@ -331,6 +351,7 @@ bool moveDivider(const RECT& list,const RECT& split,const RECT& panel){
     add(pane.list,list);
     add(pane.split,split);
     add(pane.panel,panel);
+    add(pane.tabs,tabs);
     return batch && EndDeferWindowPos(batch);
 }
 #endif
@@ -364,8 +385,10 @@ void colors(){
     if(bg==pane.bg && fg==pane.fg && back==pane.back)return;
     pane.bg=bg;pane.fg=fg;pane.back=back;
 #ifdef _WIN32
-    SetWindowTheme(pane.panel,GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer",nullptr);
+    for(auto h:{pane.panel,pane.meta,pane.art})
+        SetWindowTheme(h,GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer",nullptr);
 #endif
+    InvalidateRect(pane.tabs,nullptr,TRUE);
     InvalidateRect(pane.panel,nullptr,TRUE);
     InvalidateRect(pane.split,nullptr,TRUE);
 }
@@ -385,43 +408,75 @@ void paint(HWND h,HDC dc,RECT area){
         fill(dc,area,pane.dragging?mix(20):pane.back);
         return;
     }
-    int line=mix(15);
+    if(h==pane.tabs){
+#ifdef _WIN32
+        fill(dc,area,pane.back);
+#else
+        SWELL_FillDialogBackground(dc,&area,0);
+#endif
+        return;
+    }
+    int line=mix(13);
     fill(dc,area,pane.bg);
-    for(int i=0;i<int(gallery.tiles.size());++i){
+    if(showMetadata)metadata.paint(h,dc,pane.bg,pane.fg);
+    else for(int i=0;i<int(gallery.tiles.size());++i){
         auto& image=gallery.tiles[i];
         if(!image)continue;
         auto dest=gallery.imageRect(i);
-        if(dest.bottom<=gallery.header || dest.top>=area.bottom)continue;
+        if(dest.bottom<=view().header || dest.top>=area.bottom)continue;
 #ifdef __linux__
-        covers::paint(dc,*image,dest,gallery.header);
+        covers::paint(dc,*image,dest,view().header);
 #else
         covers::paint(dc,*image,dest);
 #endif
     }
-    fill(dc,{0,0,area.right,gallery.header},pane.back);
-    fill(dc,{0,gallery.header-1,area.right,gallery.header},line);
     fill(dc,{0,0,area.right,1},line);
     fill(dc,{0,0,1,area.bottom},line);
     fill(dc,{area.right-1,0,area.right,area.bottom},line);
     fill(dc,{0,area.bottom-1,area.right,area.bottom},line);
-    RECT title{gap+1,1,area.right-gap,gallery.header-1};
-    SetBkMode(dc,TRANSPARENT);
-    SetTextColor(dc,pane.fg);
-#ifdef _WIN32
-    auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
-    auto old=font?SelectObject(dc,HFONT(font)):nullptr;
-    DrawTextW(dc,L"Artwork",-1,&title,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-    if(old)SelectObject(dc,old);
-#else
-    DrawText(dc,"Artwork",-1,&title,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-    if(gallery.limit)fill(dc,gallery.thumb(),mix(45));
+#ifndef _WIN32
+    if(view().limit)fill(dc,view().thumb(),mix(45));
 #endif
 }
 void scrollTo(int pos){
-    pos=std::clamp(pos,0,gallery.limit);
-    if(pos==gallery.offset)return;
-    gallery.offset=pos;
-    gallery.geometry(pane.panel);
+    auto& page=view();
+    pos=std::clamp(pos,0,page.limit);
+    if(pos==page.offset)return;
+    page.offset=pos;
+    if(showMetadata){
+        page.extent(pane.panel,page.height+page.limit);
+        InvalidateRect(pane.panel,nullptr,FALSE);
+    }else gallery.geometry(pane.panel);
+}
+void buttonState(){
+#ifdef _WIN32
+    auto selected=showMetadata?pane.meta:pane.art;
+    if(!(SendMessage(selected,BM_GETSTATE,0,0)&BST_PUSHED))
+        SendMessage(selected,BM_SETSTATE,TRUE,0);
+#else
+    EnableWindow(pane.meta,!showMetadata);
+    EnableWindow(pane.art,showMetadata);
+#endif
+}
+void resizePage(){
+    if(showMetadata)metadata.resize(pane.panel);
+    else gallery.geometry(pane.panel);
+}
+void switchPage(bool next){
+    if(showMetadata==next)return;
+    showMetadata=next;
+    if(save)save("Requiem",pageKey,next?"1":"0",true);
+    if(next)gallery.activate(false);
+    else metadata.hide();
+    pane.pressed.clear();
+#ifdef _WIN32
+    SendMessage(next?pane.art:pane.meta,BM_SETSTATE,FALSE,0);
+#endif
+    buttonState();
+    resizePage();
+}
+int hit(int x,int y){
+    return showMetadata?metadata.hit(x,y):gallery.hit(x,y);
 }
 void endDrag(){
     if(!pane.dragging)return;
@@ -450,12 +505,12 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
         SCROLLINFO si{sizeof(si),SIF_TRACKPOS};
         GetScrollInfo(h,SB_VERT,&si);
         switch(LOWORD(w)){
-            case SB_LINEUP:scrollTo(gallery.offset-40);break;
-            case SB_LINEDOWN:scrollTo(gallery.offset+40);break;
-            case SB_PAGEUP:scrollTo(gallery.offset-gallery.height);break;
-            case SB_PAGEDOWN:scrollTo(gallery.offset+gallery.height);break;
+            case SB_LINEUP:scrollTo(view().offset-40);break;
+            case SB_LINEDOWN:scrollTo(view().offset+40);break;
+            case SB_PAGEUP:scrollTo(view().offset-view().height);break;
+            case SB_PAGEDOWN:scrollTo(view().offset+view().height);break;
             case SB_TOP:scrollTo(0);break;
-            case SB_BOTTOM:scrollTo(gallery.limit);break;
+            case SB_BOTTOM:scrollTo(view().limit);break;
             case SB_THUMBPOSITION:case SB_THUMBTRACK:scrollTo(si.nTrackPos);break;
         }
         return 0;
@@ -463,6 +518,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 #else
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
+    if(h==pane.tabs && msg==WM_COMMAND){
+        if(LOWORD(w)==metaId || LOWORD(w)==artId)switchPage(LOWORD(w)==metaId);
+        return 0;
+    }
     if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};
@@ -488,7 +547,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     }
     if(msg==WM_MOUSEWHEEL){
         int delta=short(HIWORD(w));
-        if(delta)scrollTo(gallery.offset-(delta>0?1:-1)*std::max(1,std::abs(delta)/2));
+        if(delta)scrollTo(view().offset-(delta>0?1:-1)*std::max(1,std::abs(delta)/2));
         return 0;
     }
     if(h==pane.split){
@@ -512,19 +571,19 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         }
     }
 #ifndef _WIN32
-    if(h==pane.panel && gallery.limit){
+    if(h==pane.panel && view().limit){
         int y=GET_Y_LPARAM(l);
-        auto thumb=gallery.thumb();
-        if(msg==WM_LBUTTONDOWN && GET_X_LPARAM(l)>=frame+gallery.width && y>=gallery.header){
-            if(y<thumb.top)scrollTo(gallery.offset-gallery.height);
-            else if(y>=thumb.bottom)scrollTo(gallery.offset+gallery.height);
+        auto thumb=view().thumb();
+        if(msg==WM_LBUTTONDOWN && GET_X_LPARAM(l)>=frame+view().width && y>=view().header){
+            if(y<thumb.top)scrollTo(view().offset-view().height);
+            else if(y>=thumb.bottom)scrollTo(view().offset+view().height);
             else {pane.thumbGrab=y-thumb.top;SetCapture(h);}
             return 0;
         }
         if(msg==WM_MOUSEMOVE && pane.thumbGrab>=0){
-            int range=std::max(1,int(gallery.height-thumb.bottom+thumb.top));
-            int pos=std::clamp(y-pane.thumbGrab-gallery.header,0,range);
-            scrollTo(int(double(pos)*gallery.limit/range));
+            int range=std::max(1,int(view().height-thumb.bottom+thumb.top));
+            int pos=std::clamp(y-pane.thumbGrab-view().header,0,range);
+            scrollTo(int(double(pos)*view().limit/range));
             return 0;
         }
     }
@@ -533,20 +592,25 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         POINT p{};
         GetCursorPos(&p);
         ScreenToClient(h,&p);
-        if(gallery.hit(p.x,p.y)>=0){
+        if(hit(p.x,p.y)>=0){
             SetCursor(LoadCursor(nullptr,IDC_HAND));
             return TRUE;
         }
     }
     if(h==pane.panel && msg==WM_LBUTTONDOWN){
-        int i=gallery.hit(GET_X_LPARAM(l),GET_Y_LPARAM(l));
+        int i=hit(GET_X_LPARAM(l),GET_Y_LPARAM(l));
         if(i>=0){
-            pane.pressed=gallery.visible[i].path;
+            if(showMetadata)metadata.pressed=i;
+            else pane.pressed=gallery.visible[i].path;
             SetCapture(h);
         }
         return 0;
     }
     if(msg==WM_LBUTTONUP || msg==WM_CAPTURECHANGED){
+        int field=-1;
+        if(h==pane.panel && showMetadata && msg==WM_LBUTTONUP && metadata.pressed>=0 &&
+           metadata.hit(GET_X_LPARAM(l),GET_Y_LPARAM(l))==metadata.pressed)field=metadata.pressed;
+        metadata.pressed=-1;
         std::wstring target;
         if(h==pane.panel && msg==WM_LBUTTONUP && !pane.pressed.empty()){
             int i=gallery.hit(GET_X_LPARAM(l),GET_Y_LPARAM(l));
@@ -558,6 +622,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         pane.thumbGrab=-1;
 #endif
         if(msg==WM_LBUTTONUP && GetCapture()==h)ReleaseCapture();
+        if(field>=0)metadata.click(pane.owner,field);
         if(!target.empty())preview_path::openContainingFolder(pane.owner,target);
         return 0;
     }
@@ -572,6 +637,7 @@ HWND create(int id){
 #ifdef _WIN32
     auto style=WS_CHILD|SS_NOTIFY|WS_CLIPSIBLINGS;
     if(id==panelId)style|=WS_VSCROLL;
+    if(id==tabId)style|=WS_CLIPCHILDREN;
     auto h=CreateWindowExW(0,L"Static",L"",style,0,0,0,0,pane.owner,HMENU(INT_PTR(id)),nullptr,nullptr);
     if(h && !SetWindowSubclass(h,proc,1,0)){DestroyWindow(h);return nullptr;}
 #else
@@ -579,6 +645,37 @@ HWND create(int id){
     if(h)SetWindowLong(h,GWL_ID,id);
 #endif
     return h;
+}
+bool createTabs(){
+    pane.tabs=create(tabId);
+    if(!pane.tabs)return false;
+#ifdef _WIN32
+    auto button=[](const wchar_t* name,int id){
+        auto h=CreateWindowExW(0,L"Button",name,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+            0,0,1,1,pane.tabs,HMENU(INT_PTR(id)),nullptr,nullptr);
+        auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
+        SendMessage(h,WM_SETFONT,font?font:LRESULT(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
+        return h;
+    };
+    pane.meta=button(L"Metadata",metaId);
+    pane.art=button(L"Artwork",artId);
+#else
+    SWELL_MakeSetCurParms(1,1,0,0,pane.tabs,false,false);
+    pane.meta=SWELL_MakeButton(0,"Metadata",metaId,0,0,90,24,0);
+    pane.art=SWELL_MakeButton(0,"Artwork",artId,90,0,90,24,0);
+#endif
+    return pane.meta && pane.art;
+}
+void sizeTabs(int width,int bar,int space){
+    int half=width/2;
+    for(auto h:{pane.meta,pane.art}){
+        int left=h==pane.meta?0:half;
+        SetWindowPos(h,nullptr,left,space,h==pane.meta?half:width-half,bar,
+                     SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS);
+        ShowWindow(h,SW_SHOWNA);
+    }
+    buttonState();
+    InvalidateRect(pane.tabs,nullptr,TRUE);
 }
 int reserve(int width){
     int room=width-divider-140;
@@ -616,6 +713,8 @@ void init(reaper_plugin_info_t* info){
     theme=reinterpret_cast<decltype(theme)>(info->GetFunc("GetThemeColor"));
     auto stored=get?get("Requiem",shownKey):nullptr;
     shown=stored && *stored=='1';
+    auto page=get?get("Requiem",pageKey):nullptr;
+    showMetadata=!page || *page!='0';
     auto width=get?get("Requiem",widthKey):nullptr;
     preferred=width?std::atoi(width):0;
     if(preferred<minWidth())preferred=minWidth()+pitch;
@@ -626,7 +725,7 @@ void toggle(){
     if(save)save("Requiem",shownKey,shown?"1":"0",true);
     if(!shown)detach();
 }
-void invalidateRows(){if(shown)gallery.invalid=true;}
+void invalidateRows(){if(shown)metadata.invalid=gallery.invalid=true;}
 bool dragging(){return pane.dragging;}
 int fullRight(int right){
     return pane.inset && right==pane.inset?pane.right:right;
@@ -637,36 +736,45 @@ void relayout(){
     auto r=bounds(pane.list);
     pane.right=fullRight(r.right);
     int amount=reserve(pane.right-r.left);
-    bool visible=amount && r.bottom>r.top && IsWindowVisible(pane.list);
+    auto search=bounds(GetDlgItem(pane.owner,1015));
+    int bar=std::max(20,int(search.bottom-search.top)+2);
+    int space=std::max(3,bar/7);
+    int tabHeight=bar+2*space;
+    bool visible=amount && r.bottom-r.top>tabHeight && IsWindowVisible(pane.list);
     pane.inset=visible?pane.right-amount:0;
     r.right=visible?pane.inset:pane.right;
     if(visible){
-        RECT panel{r.right+divider,r.top,pane.right,r.bottom};
+        RECT tabs{r.right+divider,r.top,pane.right,r.top+tabHeight};
+        RECT panel{tabs.left,tabs.bottom,pane.right,r.bottom};
         RECT split{r.right,r.top,panel.left,r.bottom};
-        auto old=bounds(pane.panel);
+        auto old=bounds(pane.panel),oldTabs=bounds(pane.tabs);
 #ifdef _WIN32
         bool moving=pane.dragging && old.left!=panel.left;
         if(moving && !dragBuffer.dc)dragBuffer.prepare(pane.right-r.left-divider-minWidth());
-        if(!moving || !moveDivider(r,split,panel))
+        if(!moving || !moveDivider(r,split,panel,tabs))
 #endif
         {
             place(pane.list,r);
             place(pane.split,split);
             place(pane.panel,panel);
+            place(pane.tabs,tabs);
         }
+        if(oldTabs.right-oldTabs.left!=tabs.right-tabs.left || oldTabs.bottom-oldTabs.top!=tabHeight)
+            sizeTabs(tabs.right-tabs.left,bar,space);
         if(old.right-old.left!=panel.right-panel.left || old.bottom-old.top!=panel.bottom-panel.top)
-            gallery.geometry(pane.panel);
+            resizePage();
 #ifdef _WIN32
         // WM_MOUSEMOVE can starve WM_PAINT during a continuous drag.
         // Flush only the affected controls, including the native list header.
         if(moving){
             RedrawWindow(pane.list,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_UPDATENOW|RDW_ALLCHILDREN);
+            RedrawWindow(pane.tabs,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
             RedrawWindow(pane.split,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
             RedrawWindow(pane.panel,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_UPDATENOW);
         }
 #endif
     }else if(r.right>r.left && r.bottom>r.top)place(pane.list,r);
-    for(auto h:{pane.panel,pane.split})
+    for(auto h:{pane.panel,pane.split,pane.tabs})
         if(bool(IsWindowVisible(h))!=visible)ShowWindow(h,visible?SW_SHOWNA:SW_HIDE);
     pane.arranging=false;
 }
@@ -677,14 +785,19 @@ void update(HWND owner,HWND list,requiem::RowResolver& rows){
         pane.owner=owner;pane.list=list;
         pane.panel=create(panelId);
         pane.split=create(splitId);
-        if(!pane.panel || !pane.split){detach();return;}
+        if(!pane.panel || !pane.split || !createTabs()){detach();return;}
 #ifdef _WIN32
         SetWindowSubclass(list,layoutProc,panelId,0);
 #endif
     }
     colors();
     relayout();
-    gallery.activate(pane.inset && !pane.dragging && IsWindowVisible(pane.panel));
+    bool visible=pane.inset && !pane.dragging && IsWindowVisible(pane.panel);
+    gallery.activate(visible && !showMetadata);
+    if(visible){
+        buttonState();
+        if(showMetadata)metadata.update(pane.panel,list,rows);
+    }
     if(!gallery.active)return;
     if(gallery.scan(list,rows))gallery.geometry(pane.panel,true);
     else if(gallery.refresh())InvalidateRect(pane.panel,nullptr,FALSE);
@@ -697,12 +810,13 @@ void detach(){
     dragBuffer.clear();
     if(IsWindow(pane.list))RemoveWindowSubclass(pane.list,layoutProc,panelId);
 #endif
-    for(auto h:{pane.panel,pane.split})if(h && IsWindow(h))DestroyWindow(h);
+    for(auto h:{pane.panel,pane.split,pane.tabs})if(h && IsWindow(h))DestroyWindow(h);
     if(pane.inset && IsWindow(pane.list)){
         auto r=bounds(pane.list);
         r.right=fullRight(r.right);
         place(pane.list,r);
     }
+    metadata.hide();
     gallery.reset();
     gallery=Gallery{};
     pane=Pane{};
