@@ -529,7 +529,7 @@ bool PeakCache::init(void* (*fn)(const char*)) {
     impl_ = std::move(s);
     return true;
 }
-void PeakCache::setVisible(const std::vector<std::wstring>& paths) {
+void PeakCache::setWanted(const std::vector<std::wstring>& paths) {
     if (!impl_) return;
     auto& s = *impl_;
     std::vector<std::wstring> view;

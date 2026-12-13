@@ -1,5 +1,6 @@
 #pragma once
 #include "reaper_plugin.h"
+#include "preview_timing.hpp"
 #include <optional>
 #include <string>
 
@@ -16,8 +17,10 @@ struct PreviewLayout {
     double origin{},width{};
 };
 bool previewLayout(HWND explorer,HWND wave,PreviewLayout& layout);
-std::wstring previewSource(HWND explorer,bool& reversed,double* begin=nullptr,double* end=nullptr);
+std::wstring previewSource(HWND explorer,bool& reversed,double* begin=nullptr,double* end=nullptr,
+                           Timing* timing=nullptr);
 bool playSegment(HWND explorer,double transport);
+bool seekOverview(HWND explorer,double transport);
 bool forwardingClick(HWND wave);
 void setSkipSilence(bool enabled);
 void setMinimumSilence(int ms);

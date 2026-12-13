@@ -26,6 +26,8 @@ constexpr unsigned fileGridId=computerTreeId+1;
 constexpr unsigned searchTagsId=fileGridId+1;
 constexpr unsigned checkUcsId=searchTagsId+1;
 constexpr unsigned rightSidebarId=0xe790;
+constexpr unsigned previewRadarId=rightSidebarId+1;
+constexpr char previewRadarKey[]="ShowRadarInPreview";
 // Retain the setting from the horizontal-only preview build.
 constexpr char fileGridKey[]="ShowFileListRowSeparators";
 }

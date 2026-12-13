@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.20
+
+- Added an optional radar overview beside the preview waveform. Click the ring to seek and see the current time, selection boundaries, and duration above it. Choose either the radar or preview artwork.
+
 ## 0.0.19
 
 - Both sidebars now use the native tabs found in REAPER’s Project Settings, with light and dark styling handled by the host.

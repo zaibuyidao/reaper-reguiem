@@ -267,11 +267,34 @@ bool playSegment(HWND explorer,double transport) {
     }
     return where && playBoundary(explorer,*where,transport);
 }
-std::wstring previewSource(HWND explorer,bool& reversed,double* begin,double* end) {
+bool seekOverview(HWND explorer,double transport) {
+    if(!toggle || !valid(explorer))return false;
+    // Hidden ME scrollbars retain the last visible range even after zooming.
+    // Refresh that range synchronously and restore the option before returning
+    // to the message loop, keeping the zoom and the native seek behavior.
+    constexpr unsigned scrollbars=42169;
+    const bool hidden=toggle(explorerSection,scrollbars)==0;
+    if(hidden)command(explorer,scrollbars);
+    bool played=playSegment(explorer,transport);
+    if(hidden && toggle(explorerSection,scrollbars)==1)command(explorer,scrollbars);
+    return played;
+}
+std::wstring previewSource(HWND explorer,bool& reversed,double* begin,double* end,Timing* timing) {
     if(!valid(explorer)) return {};
     int mode{};
-    auto path=activePath(&mode,nullptr,nullptr,begin,end);
+    double a{},b{};
+    auto path=activePath(&mode,nullptr,nullptr,&a,&b);
+    if(begin)*begin=a;
+    if(end)*end=b;
     reversed=(mode&8192)!=0;
+    if(timing && !path.empty()){
+        *timing={};
+        if(auto clock=readClock(explorer)){
+            timing->fraction=clock->fraction;
+            if(!clock->beats)timing->seconds=clock->length;
+        }
+        if(mode&(128|256))timing->selection(a,b,reversed);
+    }
     return path;
 }
 bool init(void* (*getFunc)(const char*)) {

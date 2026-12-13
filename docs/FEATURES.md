@@ -133,7 +133,15 @@ When space is limited, the path shortens from the left to keep the filename and 
 
 Enable **Requiem → Show artwork in preview** to show the current file’s embedded cover to the left of the preview waveform. This setting is off by default, works independently of the Artwork column, and persists across sessions.
 
-The cover fits within a 130 px wide area and the height of the preview pane, preserving its aspect ratio. If the file has no cover or you turn this option off, the waveform uses the full width.
+The cover fits within a 130 px wide area and the height of the preview pane, preserving its aspect ratio. With the radar off, the waveform uses the full width when the file has no cover or you turn preview artwork off.
+
+### Radar overview
+
+Enable **Requiem → Show radar overview in preview** to see the whole file as a circular waveform on the left. The hand moves clockwise from the top. Click the ring to seek, even when the main waveform is zoomed in. The radar works with the Waveform column hidden.
+
+Above the ring, **Current** shows the playback position, **In** and **Out** mark the selection boundaries, and **Duration** shows the selection length. With no selection, the range covers the entire file. Timecode follows the project frame rate.
+
+The radar is off by default. It shares the preview area with **Show artwork in preview**. Turning either option on turns the other off. You can turn both off. Requiem remembers the setting across sessions.
 
 ### Silence skipping
 

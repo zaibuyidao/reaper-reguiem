@@ -7,7 +7,7 @@
 #include "columns.hpp"
 #include "computer_tree.hpp"
 #include "artwork.hpp"
-#include "preview_artwork.hpp"
+#include "preview_panel.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "sidebar.hpp"
@@ -230,7 +230,7 @@ bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
-           id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
+           id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
            id==searchTagsId || id==rightSidebarId || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isMinimumCommand(id) || isGapCommand(id);
 }
@@ -275,7 +275,7 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
 }
 void updateMinimumMenu(HMENU menu) {
     // Display options | silence settings | segment settings
-    durationMenu(menu,skipSilence,UINT(extras.size()+5),firstGapId,L"Minimum silence to skip");
+    durationMenu(menu,skipSilence,UINT(extras.size()+6),firstGapId,L"Minimum silence to skip");
     durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip segments shorter than");
     if(GetMenuState(menu,toggleFromStartId,MF_BYCOMMAND)==UINT(-1))
         AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from segment start on click");
@@ -285,7 +285,9 @@ void updateMinimumMenu(HMENU menu) {
 void updateRequiemChecks(HMENU menu) {
     for(auto& c:extras)CheckMenuItem(menu,c.command,MF_BYCOMMAND|(c.hidden?MF_UNCHECKED:MF_CHECKED));
     if(GetMenuState(menu,previewArtworkId,MF_BYCOMMAND)!=UINT(-1))
-        CheckMenuItem(menu,previewArtworkId,MF_BYCOMMAND|(preview_artwork::enabled?MF_CHECKED:MF_UNCHECKED));
+        CheckMenuItem(menu,previewArtworkId,MF_BYCOMMAND|(preview_panel::artwork()?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,previewRadarId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,previewRadarId,MF_BYCOMMAND|(preview_panel::radar()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,previewPathId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,previewPathId,MF_BYCOMMAND|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,computer_tree::command,MF_BYCOMMAND)!=UINT(-1))
@@ -306,8 +308,10 @@ void updateRequiemChecks(HMENU menu) {
 bool appendRequiemItems(HMENU menu) {
     for(auto& c:extras)if(!AppendMenuW(menu,MF_STRING|(c.hidden?MF_UNCHECKED:MF_CHECKED),c.command,
         audition::decode(c.menuLabel().c_str()).c_str()))return false;
-    const bool ok=AppendMenuW(menu,MF_STRING|(preview_artwork::enabled?MF_CHECKED:MF_UNCHECKED),
+    const bool ok=AppendMenuW(menu,MF_STRING|(preview_panel::artwork()?MF_CHECKED:MF_UNCHECKED),
                     previewArtworkId,L"Show artwork in preview") &&
+        AppendMenuW(menu,MF_STRING|(preview_panel::radar()?MF_CHECKED:MF_UNCHECKED),
+                    previewRadarId,L"Show radar overview in preview") &&
         AppendMenuW(menu,MF_STRING|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED),
                     previewPathId,L"Show preview file path") &&
         AppendMenuW(menu,MF_STRING|(right_sidebar::enabled()?MF_CHECKED:MF_UNCHECKED),
@@ -684,7 +688,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         sidebar::detach();
         search_tags::detach();
         preview_path::detach();
-        preview_artwork::detach();
+        preview_panel::detach();
         removeColumns();
     }
     if(m==WM_INITMENUPOPUP && w) {
@@ -733,10 +737,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             updateWaveformMenuCheck();
             return 0;
         }
-        if(w==previewArtworkId){
-            preview_artwork::enabled=!preview_artwork::enabled;
-            if(setSetting)setSetting(settingsSection,previewArtworkKey,preview_artwork::enabled?"1":"0",true);
-            if(!preview_artwork::enabled)preview_artwork::detach();
+        if(w==previewArtworkId || w==previewRadarId){
+            preview_panel::toggle(unsigned(w));
             updateWaveformMenuCheck();
             return 0;
         }
@@ -979,7 +981,7 @@ void detach() {
     sizes::detach();
     search_tags::detach();
     preview_path::detach();
-    preview_artwork::detach();
+    preview_panel::detach();
     preview_segments::update(nullptr,false);
     clearExplorerPopup();
     removeWaveformMenu();
@@ -1006,16 +1008,18 @@ void service() {
     if(!list) return;
     attachWaveformMenu();
     computer_tree::update(explorer);
-    if(preview_path::enabled || preview_artwork::enabled){
+    if(preview_path::enabled || preview_panel::active()){
         bool reversed=false;
-        auto path=audition::previewSource(explorer,reversed);
+        audition::Timing timing;
+        auto path=audition::previewSource(explorer,reversed,nullptr,nullptr,preview_panel::radar()?&timing:nullptr);
         if(preview_path::enabled)preview_path::update(explorer,path);
-        if(preview_artwork::enabled)preview_artwork::update(explorer,path);
+        if(preview_panel::active())preview_panel::update(explorer,path,reversed,timing);
     }
     search_tags::update(explorer);
     sidebar::update(explorer);
     right_sidebar::update(explorer,list,resolver);
     preview_segments::update(explorer,dragSegments);
+    if(preview_panel::radar() && waveColumn<0)peaks.tick();
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
         if(auditionReady && skipSilence) audition::cursor(explorer);
@@ -1088,8 +1092,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     sizes::init(getSetting,setSetting);
     getThemeColor=reinterpret_cast<decltype(getThemeColor)>(info->GetFunc("GetThemeColor"));
     loadColumns(getSetting);covers::init(info->GetFunc);
-    auto showCover=getSetting?getSetting(settingsSection,previewArtworkKey):nullptr;
-    preview_artwork::enabled=showCover && *showCover=='1';
+    preview_panel::init(info->GetFunc,peaks);
     const char* showPath=getSetting?getSetting(settingsSection,previewPathKey):nullptr;
     preview_path::enabled=!showPath || *showPath!='0';
     const char* showDrives=getSetting?getSetting(settingsSection,computer_tree::key):nullptr;

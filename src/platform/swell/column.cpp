@@ -1,5 +1,5 @@
 #include "views.hpp"
-#include "preview_artwork.hpp"
+#include "preview_panel.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "sidebar.hpp"
@@ -125,9 +125,10 @@ void refreshRows() {
 }
 void refreshSource() {
     bool back=false;
-    auto path=audition::previewSource(explorer,back);
+    audition::Timing timing;
+    auto path=audition::previewSource(explorer,back,nullptr,nullptr,preview_panel::radar()?&timing:nullptr);
     if(preview_path::enabled)preview_path::update(explorer,path);
-    if(preview_artwork::enabled)preview_artwork::update(explorer,path);
+    if(preview_panel::active())preview_panel::update(explorer,path,back,timing);
     if(segments || skip)silence::setPreview(path);
     auto result=segments?silence::find(path):nullptr;
     if(path!=source || back!=reversed || result!=analysis) {
@@ -135,12 +136,13 @@ void refreshSource() {
         analysis=result;repaint(false,true);
     }
 }
-constexpr int gapMenuIndex=int(extras.size())+5,minMenuIndex=gapMenuIndex+3;
+constexpr int gapMenuIndex=int(extras.size())+6,minMenuIndex=gapMenuIndex+3;
 void checks(HMENU menu) {
     if(!menu)return;
     auto check=[&](unsigned id,bool v){CheckMenuItem(menu,id,v?MF_CHECKED:MF_UNCHECKED);};
     for(auto& c:extras)check(c.command,!c.hidden);
-    check(previewArtworkId,preview_artwork::enabled);
+    check(previewArtworkId,preview_panel::artwork());
+    check(previewRadarId,preview_panel::radar());
     check(previewPathId,preview_path::enabled);
     check(rightSidebarId,right_sidebar::enabled());
     check(searchTagsId,search_tags::enabled());
@@ -168,6 +170,7 @@ HMENU menuItems(){
     }
     for(auto& c:extras)add(h,c.menuLabel().c_str(),c.command);
     add(h,"Show artwork in preview",previewArtworkId);
+    add(h,"Show radar overview in preview",previewRadarId);
     add(h,"Show preview file path",previewPathId);
     add(h,"Show right sidebar",rightSidebarId);
     add(h,nullptr,0,MF_SEPARATOR);
@@ -228,11 +231,7 @@ bool action(unsigned id) {
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
     else if(id==sizesId){sizes::show(explorer);lastRows={};}
-    else if(id==previewArtworkId){
-        preview_artwork::enabled=!preview_artwork::enabled;
-        save(previewArtworkKey,preview_artwork::enabled);
-        if(!preview_artwork::enabled)preview_artwork::detach();
-    }
+    else if(id==previewArtworkId || id==previewRadarId)preview_panel::toggle(id);
     else if(id==previewPathId){
         preview_path::enabled=!preview_path::enabled;
         save(previewPathKey,preview_path::enabled);
@@ -287,7 +286,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_DESTROY){detach();return next(h,msg,w,l);}
     if(msg==WM_SIZE || msg==WM_MOVE){
         auto result=next(h,msg,w,l);
-        preview_artwork::relayout();
+        preview_panel::relayout();
         search_tags::relayout();
         sidebar::relayout();
         right_sidebar::relayout();
@@ -381,7 +380,7 @@ void cancel(){
 LRESULT preview(HWND h,UINT msg,WPARAM w,LPARAM l){
     auto next=waveProc;
     if(msg==WM_DESTROY){detach();return next(h,msg,w,l);}
-    if(msg==WM_SIZE || msg==WM_MOVE)preview_artwork::relayout();
+    if(msg==WM_SIZE || msg==WM_MOVE)preview_panel::relayout();
     if(msg==WM_PAINT){auto result=next(h,msg,w,l);if(analysis && h==wave)painted(h);return result;}
     if(!segments || audition::forwardingClick(h))return next(h,msg,w,l);
     int x=GET_X_LPARAM(l),y=GET_Y_LPARAM(l);
@@ -423,7 +422,7 @@ void detach(){
     sidebar::detach();
     search_tags::detach();
     preview_path::detach();
-    preview_artwork::detach();
+    preview_panel::detach();
     sizes::detach();
     restore(wave,waveProc,preview);
     restore(explorer,parentProc,parent);
@@ -496,7 +495,7 @@ void update(){
 }
 }
 #ifdef __linux__
-int preview_artwork::backgroundColor(){
+int preview_panel::backgroundColor(){
     int bg=theme?theme("col_main_bg",0):-1;
     return bg==-1?GetSysColor(COLOR_3DFACE):bg&0xffffff;
 }
@@ -580,7 +579,7 @@ bool initialize(reaper_plugin_info_t* info){
     preview_path::init(fn,rows);
     sizes::init(read,write);
     loadColumns(read);covers::init(fn);
-    preview_artwork::enabled=*setting(previewArtworkKey)=='1';
+    preview_panel::init(fn,peaks);
     preview_path::enabled=*setting(previewPathKey)!='0';
     skip=*setting("SkipSilence")!='0';
     segments=*setting("DragAudioSegments")=='1';

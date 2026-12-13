@@ -1,21 +1,29 @@
-#include "preview_artwork.hpp"
+#include "preview_panel.hpp"
 #include "artwork.hpp"
+#include "options.hpp"
+#include "radar_overview.hpp"
+#include "peaks.hpp"
 #ifdef _WIN32
 #include <commctrl.h>
 #elif defined(__linux__)
 #include <array>
 #endif
 
-namespace media::preview_artwork {
+namespace media::preview_panel {
 namespace {
-constexpr int width=130;
+constexpr int width=130,panelId=0x72f0;
+unsigned mode{};
+void (*save)(const char*,const char*,const char*,bool){};
+requiem::PeakCache* peaks{};
 HWND wave{},panel{};
 int shiftedLeft{};
 bool arranging{};
 covers::Picture picture;
 
 void draw(HWND h,HDC dc){
-    if(!dc || !picture)return;
+    if(!dc)return;
+    if(radar()){overview::draw(h,dc);return;}
+    if(!picture)return;
     RECT r{};
     GetClientRect(h,&r);
     // Alpha blending needs a fresh background on every paint. The pixels
@@ -57,6 +65,14 @@ LRESULT CALLBACK windowProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR
 #else
 LRESULT windowProc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
+    if(radar()){
+        if(msg==WM_ERASEBKGND)return 1;
+        if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK){
+            overview::click(h,short(LOWORD(l)),short(HIWORD(l)));
+            return 0;
+        }
+        if(msg==WM_LBUTTONUP)return 0;
+    }
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};
         auto dc=BeginPaint(h,&ps);
@@ -73,11 +89,14 @@ LRESULT windowProc(HWND h,UINT msg,WPARAM w,LPARAM l){
 }
 HWND createPanel(HWND owner){
 #ifdef _WIN32
-    auto h=CreateWindowExW(0,L"Static",L"",WS_CHILD|WS_DISABLED,0,0,0,0,owner,nullptr,nullptr,nullptr);
+    auto h=CreateWindowExW(0,L"Static",L"",WS_CHILD|(radar()?SS_NOTIFY:WS_DISABLED),
+                           0,0,0,0,owner,HMENU(INT_PTR(panelId)),nullptr,nullptr);
     if(h && !SetWindowSubclass(h,windowProc,1,0)){DestroyWindow(h);return nullptr;}
     return h;
 #else
-    return SWELL_CreateDialog(nullptr,nullptr,owner,(DLGPROC)windowProc,0);
+    auto h=SWELL_CreateDialog(nullptr,nullptr,owner,(DLGPROC)windowProc,0);
+    if(h)SetWindowLong(h,GWL_ID,panelId);
+    return h;
 #endif
 }
 RECT bounds(HWND child){
@@ -95,7 +114,7 @@ void place(HWND h,RECT r){
 // Layout changes run inside the host's resize loop. Keep file access and
 // image decoding out of this path, including during nested size messages.
 void layout(bool changed=false){
-    if(arranging || !wave || !panel || !picture)return;
+    if(arranging || !wave || !panel || (!picture && !radar()))return;
     auto r=bounds(wave);
     if(r.bottom<=r.top || r.right<=r.left)return;
     bool inset=r.left==shiftedLeft;
@@ -112,7 +131,7 @@ void layout(bool changed=false){
             place(wave,r);
         }
         full.right=full.left+width;
-        auto dest=covers::fit(full,picture->w,picture->h);
+        auto dest=radar()?full:covers::fit(full,picture->w,picture->h);
         auto old=bounds(panel);
         bool moved=old.left!=dest.left || old.top!=dest.top || old.right!=dest.right || old.bottom!=dest.bottom;
         if(moved)place(panel,dest);
@@ -129,10 +148,10 @@ LRESULT CALLBACK waveProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
         RemoveWindowSubclass(h,waveProc,layoutId);
         if(wave==h)wave=nullptr;
     }
-    if(h==wave && !arranging && picture && panel){
+    if(h==wave && !arranging && (picture || radar()) && panel){
         if(msg==WM_WINDOWPOSCHANGING && l){
             // REAPER proposes a full-width child on every splitter or window
-            // resize. Reserve the cover before Windows commits that rectangle.
+            // resize. Reserve the panel before Windows commits that rectangle.
             auto& pos=*reinterpret_cast<WINDOWPOS*>(l);
             if(!(pos.flags&SWP_NOMOVE) && pos.x!=shiftedLeft &&
                ((pos.flags&SWP_NOSIZE) || pos.cx>width+2)){
@@ -142,7 +161,7 @@ LRESULT CALLBACK waveProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
                 pos.flags|=SWP_NOCOPYBITS;
             }
         }else if(msg==WM_WINDOWPOSCHANGED){
-            // Also covers SWP_NOSENDCHANGING and synchronizes the cover
+            // Also covers SWP_NOSENDCHANGING and synchronizes the panel
             // before the native waveform gets a chance to paint.
             layout();
         }
@@ -169,35 +188,67 @@ void restore(){
     picture.reset();
 }
 }
+void init(void* (*get)(const char*),requiem::PeakCache& cache){
+    peaks=&cache;
+    overview::init(get);
+    auto read=reinterpret_cast<const char* (*)(const char*,const char*)>(get("GetExtState"));
+    save=reinterpret_cast<decltype(save)>(get("SetExtState"));
+    auto on=[&](const char* key){
+        auto value=read?read("Requiem",key):nullptr;
+        return value && *value=='1';
+    };
+    mode=on(previewRadarKey)?previewRadarId:on(previewArtworkKey)?previewArtworkId:0;
+}
+bool artwork(){return mode==previewArtworkId;}
+bool radar(){return mode==previewRadarId;}
+bool active(){return mode!=0;}
+void toggle(unsigned command){
+    detach();
+    mode=mode==command?0:command;
+    if(save){
+        save("Requiem",previewArtworkKey,artwork()?"1":"0",true);
+        save("Requiem",previewRadarKey,radar()?"1":"0",true);
+    }
+}
 void relayout(){
     layout();
 }
 void detach(){
-    covers::preview({});
+    if(radar()){
+        if(peaks)peaks->setPreview({});
+        overview::reset();
+    }else if(artwork())covers::preview({});
     restore();
 }
-void update(HWND explorer,const std::wstring& path){
-    auto current=enabled && explorer && !path.empty()?GetDlgItem(explorer,1046):nullptr;
+void update(HWND explorer,const std::wstring& path,bool reversed,const audition::Timing& timing){
+    auto current=active() && explorer && !path.empty()?GetDlgItem(explorer,1046):nullptr;
     if(!current || !IsWindowVisible(current) || GetParent(current)!=explorer){
-        if(wave || enabled)detach();
+        if(wave || panel)detach();
         return;
     }
-    if(wave && current!=wave)restore();
-    covers::preview(path);
-    auto image=covers::find(path);
-    if(!image){restore();return;}
+    if(wave && current!=wave)detach();
+    bool changed=false;
+    if(radar()){
+        peaks->setPreview(path);
+        changed=overview::update(path,peaks->find(path),reversed,timing);
+    }else{
+        covers::preview(path);
+        auto image=covers::find(path);
+        if(!image){restore();return;}
+        changed=picture!=image;
+        picture=std::move(image);
+    }
 
     if(!panel)panel=createPanel(explorer);
-    if(!panel){restore();return;}
+    if(!panel){detach();return;}
     if(!wave){
 #ifdef _WIN32
-        if(!SetWindowSubclass(current,waveProc,layoutId,0)){restore();return;}
+        if(!SetWindowSubclass(current,waveProc,layoutId,0)){detach();return;}
 #endif
         wave=current;
         shiftedLeft=bounds(wave).left+width;
     }
-    bool changed=picture!=image;
-    picture=std::move(image);
+
     layout(changed);
 }
 }

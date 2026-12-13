@@ -110,7 +110,7 @@ bool PeakCache::init(void* (*fn)(const char*)) {
     s.worker=std::thread([&s]{s.run();});
     return true;
 }
-void PeakCache::setVisible(const std::vector<std::wstring>& paths){
+void PeakCache::setWanted(const std::vector<std::wstring>& paths){
     auto& s=*impl_;
     std::lock_guard guard(s.mutex);
     if(s.wanted!=paths){s.wanted=paths;s.ready.notify_one();}
