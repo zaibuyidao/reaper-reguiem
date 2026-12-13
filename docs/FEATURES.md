@@ -14,6 +14,8 @@ On macOS, undock Media Explorer and give it focus to see the menu at the top of 
 
 Choose **Requiem → Show right sidebar** to open the sidebar. It is off by default and opens on **Metadata** the first time. Requiem remembers the selected tab and the width you set by dragging the left edge.
 
+Drag the divider all the way to the right to collapse the sidebar without unchecking the menu option. To reopen it, move the pointer to the right edge of the file list and drag left when the horizontal resize cursor appears. Requiem remembers the collapsed state across sessions.
+
 #### Metadata
 
 Select a file to see its cover and the values of its visible columns. The cover fits inside 130 × 130 px and leaves no gap when missing. Title, format, channels, bitrate or bit depth, length, artist, album and the full folder path appear first. Other columns follow the list order, including Category, SubCategory and CatID if present. Empty values are skipped. Long paths wrap onto additional lines.

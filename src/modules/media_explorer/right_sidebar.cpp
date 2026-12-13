@@ -15,12 +15,14 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 
 namespace media::right_sidebar {
 namespace {
 using Clock=std::chrono::steady_clock;
 constexpr char shownKey[]="ShowRightSidebar",widthKey[]="RightSidebarWidth";
 constexpr int panelId=0x72e0,splitId=panelId+1,divider=5,frame=1;
+constexpr int minListWidth=140;
 constexpr int tabId=panelId+2,metaId=tabId+1,artId=tabId+2;
 constexpr char pageKey[]="RightSidebarPage";
 constexpr int cell=160,gap=5,pitch=cell+gap;
@@ -37,7 +39,7 @@ int scrollWidth(){
     return 14;
 #endif
 }
-int minWidth(){return 2*frame+gap+pitch+scrollWidth();}
+int defaultWidth(){return 2*frame+gap+2*pitch+scrollWidth();}
 
 covers::Key orderKey([[maybe_unused]] HWND list){
 #ifdef _WIN32
@@ -220,6 +222,7 @@ void Viewport::size(HWND panel){
 #ifndef _WIN32
     width-=scrollWidth();
 #endif
+    width=std::max(1,width);
 }
 void Viewport::extent(HWND panel,int pixels){
     limit=std::max(0,pixels-height);
@@ -340,7 +343,7 @@ struct DragBuffer {
     }
 } dragBuffer;
 
-// Commit all three sibling rectangles together. Moving the list first lets
+// Commit all sibling rectangles together. Moving the list first lets
 // it scroll pixels through the old divider and the gallery's old bounds.
 bool moveDivider(const RECT& list,const RECT& split,const RECT& panel,const RECT& tabs){
     auto batch=BeginDeferWindowPos(4);
@@ -405,7 +408,7 @@ int mix(int weight){
 }
 void paint(HWND h,HDC dc,RECT area){
     if(h==pane.split){
-        fill(dc,area,pane.dragging?mix(20):pane.back);
+        fill(dc,area,pane.back);
         return;
     }
     if(h==pane.tabs){
@@ -487,11 +490,6 @@ void endDrag(){
     dragBuffer.clear();
 #endif
     if(save)save("Requiem",widthKey,std::to_string(preferred).c_str(),true);
-#ifdef _WIN32
-    RedrawWindow(pane.split,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
-#else
-    InvalidateRect(pane.split,nullptr,FALSE);
-#endif
 }
 #ifdef _WIN32
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
@@ -559,13 +557,14 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
             pane.dragging=true;
             gallery.activate(false);
             SetCapture(h);
-            InvalidateRect(h,nullptr,FALSE);
             return 0;
         }
         if(msg==WM_MOUSEMOVE && pane.dragging){
             int delta=GET_X_LPARAM(l)-pane.anchor;
-            int maximum=pane.right-bounds(pane.list).left-divider-140;
-            preferred=std::clamp(pane.right-pane.inset-divider-delta,minWidth(),std::max(minWidth(),maximum));
+            int maximum=pane.right-bounds(pane.list).left-divider-minListWidth;
+            preferred=std::clamp(pane.right-pane.inset-divider-delta,0,std::max(0,maximum));
+            // Like the shortcut tree, leave only the draggable edge at the stop.
+            if(preferred<divider)preferred=0;
             relayout();
             return 0;
         }
@@ -678,8 +677,9 @@ void sizeTabs(int width,int bar,int space){
     InvalidateRect(pane.tabs,nullptr,TRUE);
 }
 int reserve(int width){
-    int room=width-divider-140;
-    return room>=minWidth()?divider+std::min(preferred,room):0;
+    int room=width-divider-minListWidth;
+    if(room<0)return 0;
+    return divider+(room<divider?0:std::min(preferred,room));
 }
 #ifdef _WIN32
 // Intercept the host's full-width rectangle before the list repaints. The
@@ -716,8 +716,9 @@ void init(reaper_plugin_info_t* info){
     auto page=get?get("Requiem",pageKey):nullptr;
     showMetadata=!page || *page!='0';
     auto width=get?get("Requiem",widthKey):nullptr;
+    // A saved zero means collapsed. An absent setting opens two columns.
     preferred=width?std::atoi(width):0;
-    if(preferred<minWidth())preferred=minWidth()+pitch;
+    if(preferred<divider && (!width || std::strcmp(width,"0")))preferred=defaultWidth();
 }
 bool enabled(){return shown;}
 void toggle(){
@@ -740,17 +741,18 @@ void relayout(){
     int bar=std::max(20,int(search.bottom-search.top)+2);
     int space=std::max(3,bar/7);
     int tabHeight=bar+2*space;
-    bool visible=amount && r.bottom-r.top>tabHeight && IsWindowVisible(pane.list);
-    pane.inset=visible?pane.right-amount:0;
-    r.right=visible?pane.inset:pane.right;
-    if(visible){
+    bool showSplit=amount && r.bottom-r.top>tabHeight && IsWindowVisible(pane.list);
+    bool showPage=showSplit && amount>divider;
+    pane.inset=showSplit?pane.right-amount:0;
+    r.right=showSplit?pane.inset:pane.right;
+    if(showSplit){
         RECT tabs{r.right+divider,r.top,pane.right,r.top+tabHeight};
         RECT panel{tabs.left,tabs.bottom,pane.right,r.bottom};
         RECT split{r.right,r.top,panel.left,r.bottom};
         auto old=bounds(pane.panel),oldTabs=bounds(pane.tabs);
 #ifdef _WIN32
-        bool moving=pane.dragging && old.left!=panel.left;
-        if(moving && !dragBuffer.dc)dragBuffer.prepare(pane.right-r.left-divider-minWidth());
+        bool moving=pane.dragging && bounds(pane.split).left!=split.left;
+        if(moving && !dragBuffer.dc)dragBuffer.prepare(pane.right-r.left-divider);
         if(!moving || !moveDivider(r,split,panel,tabs))
 #endif
         {
@@ -759,9 +761,9 @@ void relayout(){
             place(pane.panel,panel);
             place(pane.tabs,tabs);
         }
-        if(oldTabs.right-oldTabs.left!=tabs.right-tabs.left || oldTabs.bottom-oldTabs.top!=tabHeight)
+        if(showPage && (oldTabs.right-oldTabs.left!=tabs.right-tabs.left || oldTabs.bottom-oldTabs.top!=tabHeight))
             sizeTabs(tabs.right-tabs.left,bar,space);
-        if(old.right-old.left!=panel.right-panel.left || old.bottom-old.top!=panel.bottom-panel.top)
+        if(showPage && (old.right-old.left!=panel.right-panel.left || old.bottom-old.top!=panel.bottom-panel.top))
             resizePage();
 #ifdef _WIN32
         // WM_MOUSEMOVE can starve WM_PAINT during a continuous drag.
@@ -774,8 +776,12 @@ void relayout(){
         }
 #endif
     }else if(r.right>r.left && r.bottom>r.top)place(pane.list,r);
-    for(auto h:{pane.panel,pane.split,pane.tabs})
+    auto show=[](HWND h,bool visible){
         if(bool(IsWindowVisible(h))!=visible)ShowWindow(h,visible?SW_SHOWNA:SW_HIDE);
+    };
+    show(pane.split,showSplit);
+    show(pane.panel,showPage);
+    show(pane.tabs,showPage);
     pane.arranging=false;
 }
 void update(HWND owner,HWND list,requiem::RowResolver& rows){

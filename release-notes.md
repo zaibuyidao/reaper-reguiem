@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.18
+
+- Drag the right sidebar divider to the right edge to collapse the sidebar. Drag it left to reopen the same tab. Requiem remembers the collapsed state across sessions.
+
 ## 0.0.17
 
 - **Show preview file path** now hides the duplicate file name below the waveform. Turn it off to restore the file name.
