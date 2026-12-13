@@ -2,6 +2,7 @@
 #include "columns.hpp"
 #include "menu_row.hpp"
 #include <cstring>
+#include <map>
 namespace media {
 namespace {
 HWND list{},wave{};
@@ -42,6 +43,17 @@ void inspectHeader(HWND,UINT,UINT_PTR,DWORD){
         return TRUE;
     },0);
 }
+// SWELL provides alpha brushes. Reuse each shade for all runs of the
+// same ink during a paint, without caching any theme-dependent bitmaps.
+struct WaveBrushes {
+    HBRUSH shade[256]{};
+    HBRUSH get(int ink,uint8_t alpha){
+        auto& brush=shade[alpha];
+        if(!brush)brush=CreateSolidBrushAlpha(ink,alpha/255.f);
+        return brush;
+    }
+    ~WaveBrushes(){for(auto brush:shade)if(brush)DeleteObject(brush);}
+};
 void draw(HWND h,bool preview) {
     auto d=drawing(preview);
     if(!d.gridColor && d.blocks.empty() && d.cells.empty() && d.pictures.empty())return;
@@ -61,20 +73,28 @@ void draw(HWND h,bool preview) {
         if(r.bottom>header && r.top<bounds.bottom && r.right>0 && r.left<bounds.right)
             covers::paint(dc,*item.image,covers::fitCell(r,item.image->w,item.image->h),header);
     }
+    std::map<int,WaveBrushes> brushes;
     for(auto& cell:d.cells) {
         auto r=cell.rect;
-        if(!cell.data || r.bottom<=header || r.top>=bounds.bottom || r.right<=0)continue;
-        auto pen=CreatePen(0,1,cell.color);
-        auto old=SelectObject(dc,pen);
-        for(int x=std::max(0,int(r.left));x<std::min(int(r.right),int(bounds.right));x++){
-            auto [a,b]=requiem::amplitude(cell.data,x-r.left,r.right-r.left,r.bottom-r.top);
-            if(r.top+b<header)continue;
-            MoveToEx(dc,x,std::max(header,int(r.top+a)),nullptr);
-            LineTo(dc,x,r.top+b+1);
+        if(!cell.data || r.bottom<=header || r.top>=bounds.bottom || r.right<=0 || r.left>=bounds.right)continue;
+        auto mask=waveformMasks.get(cell.data,r.right-r.left,r.bottom-r.top);
+        if(!mask)continue;
+        auto& palette=brushes[cell.color];
+        const int left=std::max(0,int(-r.left)),end=std::min(mask->width,int(bounds.right-r.left));
+        for(int y=std::max(header,int(r.top));y<std::min(r.bottom,bounds.bottom);++y){
+            const auto* line=mask->alpha.data()+(y-r.top)*mask->width;
+            for(int x=left;x<end;){
+                const int start=x;
+                const auto alpha=line[x++];
+                while(x<end && line[x]==alpha)++x;
+                if(!alpha)continue;
+                RECT span{r.left+start,y,r.left+x,y+1};
+                FillRect(dc,&span,palette.get(cell.color,alpha));
+            }
         }
-        SelectObject(dc,old);DeleteObject(pen);
         if(cell.cursor>=0){
-            pen=CreatePen(0,1,d.playColor);old=SelectObject(dc,pen);
+            auto pen=CreatePen(0,1,d.playColor);
+            auto old=SelectObject(dc,pen);
             MoveToEx(dc,cell.cursor,std::max(header,int(r.top)),nullptr);LineTo(dc,cell.cursor,r.bottom);
             SelectObject(dc,old);DeleteObject(pen);
         }

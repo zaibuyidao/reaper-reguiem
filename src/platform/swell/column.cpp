@@ -72,6 +72,7 @@ void removeColumns(){
         InvalidateRect(list,nullptr,FALSE);
     }
     for(auto& c:extras)c.index=c.lastPosition=-1;
+    if(waveform.hidden)waveformMasks.clear();
     visible.clear();peaks.setVisible({});covers::visible({});
 }
 void ensureColumns() {
@@ -433,6 +434,7 @@ void detach(){
                 DeleteMenu(bar,i,MF_BYPOSITION);DrawMenuBar(explorer);break;
             }
     }
+    waveformMasks.clear();
     removeColumns();
     explorer=list=wave=nullptr;
     popup=bar=nullptr;waveProc=parentProc=nullptr;
@@ -524,27 +526,22 @@ Drawing drawing(bool previewOnly){
         if(fileGrid && count()>0)d.gridColor=color("genlist_grid",GetSysColor(COLOR_3DSHADOW));
         if(!anyColumn())return d;
         // Use the live viewport for cache hits even before the next timer tick.
-        if(artwork.index>=0){
-            int start=std::max(0,ListView_GetTopIndex(list));
-            int end=std::min(ListView_GetItemCount(list),start+std::clamp(ListView_GetCountPerPage(list)+2,1,512));
-            for(int i=start;i<end;++i){
-                RECT r{};
-                if(ListView_GetSubItemRect(list,i,artwork.index,LVIR_BOUNDS,&r))
-                    if(auto pic=covers::find(rows.path(i)))d.pictures.push_back({r,pic});
-            }
-        }
-        if(column<0)return d;
+        const int start=std::max(0,ListView_GetTopIndex(list));
+        const int end=std::min(ListView_GetItemCount(list),start+std::clamp(ListView_GetCountPerPage(list)+2,1,512));
         d.playColor=color("explorer_grid",GetSysColor(COLOR_BTNTEXT));
-        for(auto& row:visible){
-            if(row.first>=ListView_GetItemCount(list) || rows.path(row.first)!=row.second)continue;
+        for(int i=start;i<end;++i){
+            const auto path=rows.path(i);
+            if(path.empty())continue;
             RECT r{};
-            if(column<0 || !ListView_GetSubItemRect(list,row.first,column,LVIR_BOUNDS,&r) || r.right-r.left<8 ||
+            if(artwork.index>=0 && ListView_GetSubItemRect(list,i,artwork.index,LVIR_BOUNDS,&r))
+                if(auto pic=covers::find(path))d.pictures.push_back({r,pic});
+            if(column<0 || !ListView_GetSubItemRect(list,i,column,LVIR_BOUNDS,&r) || r.right-r.left<8 ||
                r.bottom<=r.top || r.right-r.left>8192)continue;
             r.left+=3;r.right-=3;
-            int x=cursor && cursor->path==row.second?r.left+int((r.right-r.left-1)*cursor->fraction):-1;
-            bool sel=ListView_GetItemState(list,row.first,LVIS_SELECTED)&LVIS_SELECTED;
+            int x=cursor && cursor->path==path?r.left+int((r.right-r.left-1)*cursor->fraction):-1;
+            bool sel=ListView_GetItemState(list,i,LVIS_SELECTED)&LVIS_SELECTED;
             auto ink=color(sel?(GetFocus()==list?"genlist_selfg":"genlist_seliafg"):"genlist_fg",GetSysColor(COLOR_BTNTEXT));
-            d.cells.push_back({row.first,r,peaks.find(row.second),ink,x});
+            d.cells.push_back({i,r,peaks.find(path),ink,x});
         }
     }
     return d;

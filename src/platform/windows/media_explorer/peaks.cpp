@@ -565,8 +565,9 @@ void PeakCache::setWanted(const std::vector<std::wstring>& paths) {
         auto e=s.entries.find(path);
         if(e!=s.entries.end()) e->second.staged.reset();
     }
-    for (const auto& p : s.visible) s.entries[p].use = ++s.sequence;
-    s.trim();
+    // Passing over uncached rows must not evict already decoded waveforms.
+    for(const auto& p:s.visible)
+        if(auto it=s.entries.find(p);it!=s.entries.end())it->second.use=++s.sequence;
 }
 bool PeakCache::tick() {
     if (!impl_) return false;
@@ -580,7 +581,8 @@ bool PeakCache::tick() {
         std::lock_guard<std::mutex> lock(s.mutex);
         observed.swap(s.results);
         if (settled) for (const auto& path : s.visible) {
-            auto& e = s.entries.at(path);
+            auto& e = s.entries[path];
+            if(!e.use)e.use=++s.sequence;
             if (!e.checkedType) { e.audio=s.accepts(path); e.checkedType=true; }
             if (!e.audio) continue;
             if (e.ticket || e.nextProbe > now || (e.waitForSlot && s.slot->busy)) continue;
@@ -624,6 +626,7 @@ bool PeakCache::tick() {
         }
     }
     if (!settled) return dirty;
+    s.trim();
     const auto deadline = Clock::now() + std::chrono::milliseconds(2);
     do {
         if (!s.job.source) {

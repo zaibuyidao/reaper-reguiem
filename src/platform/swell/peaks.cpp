@@ -21,6 +21,7 @@ struct PeakCache::Impl {
     };
     std::map<std::wstring,Entry> cache;
     std::vector<std::wstring> wanted;
+    Time::time_point loadAfter{};
     std::thread worker;
     std::mutex mutex;
     std::condition_variable ready;
@@ -68,6 +69,11 @@ struct PeakCache::Impl {
         std::unique_lock lock(mutex);
         while(!stop) {
             auto now=Time::now();
+            if(now<loadAfter){
+                const auto until=loadAfter;
+                ready.wait_until(lock,until);
+                continue;
+            }
             auto next=std::find_if(wanted.begin(),wanted.end(),[&](auto& key){
                 auto it=cache.find(key);
                 return it==cache.end() || now-it->second.checked>std::chrono::seconds(5);
@@ -83,7 +89,10 @@ struct PeakCache::Impl {
                 if(stamp) data=previous.stamp==stamp && previous.data ? previous.data : build(path);
             } catch(...) {}
             lock.lock();
-            if(stop || !visible(path)) {cache.erase(path);continue;}
+            if(stop || !visible(path)) {
+                if(!previous.data)cache.erase(path);
+                continue;
+            }
             if(data!=previous.data) {
                 changed=true;
                 if(data){data->revision=++clock; ++stats.completed;}
@@ -92,7 +101,7 @@ struct PeakCache::Impl {
             while(cache.size()>512) {
                 auto victim=cache.end();
                 for(auto i=cache.begin();i!=cache.end();++i)
-                    if(!visible(i->first) && (victim==cache.end() || i->second.used<victim->second.used)) victim=i;
+                    if((victim==cache.end() || i->second.used<victim->second.used) && !visible(i->first)) victim=i;
                 if(victim==cache.end()) break;
                 cache.erase(victim);
             }
@@ -113,7 +122,15 @@ bool PeakCache::init(void* (*fn)(const char*)) {
 void PeakCache::setWanted(const std::vector<std::wstring>& paths){
     auto& s=*impl_;
     std::lock_guard guard(s.mutex);
-    if(s.wanted!=paths){s.wanted=paths;s.ready.notify_one();}
+    if(s.wanted!=paths){
+        // Let fast scrolls pass without opening every file under the scrollbar.
+        // Preview requests and painting from the cache do not need to wait.
+        const bool previewPending=!preview_.empty() && !s.cache.count(preview_);
+        s.loadAfter=previewPending || s.wanted.empty()?Impl::Time::time_point{}:
+                    Impl::Time::now()+std::chrono::milliseconds(90);
+        s.wanted=paths;
+        s.ready.notify_one();
+    }
 }
 const Waveform* PeakCache::find(const std::wstring& path)const {
     auto& s=*impl_;

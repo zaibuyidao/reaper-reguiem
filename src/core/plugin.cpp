@@ -1,4 +1,5 @@
 #include "module.hpp"
+#include "waveform_mask.hpp"
 #include "silence.hpp"
 
 namespace {
@@ -16,6 +17,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(
     if(!info) { if(host) unload(); return 0; }
     if(host || info->caller_version!=REAPER_PLUGIN_VERSION || !info->GetFunc || !info->Register) return 0;
     try {
+        requiem::WaveformMask::init(info->GetFunc);
         silence::init(info->GetFunc);
         if(!media::initialize(info) || !info->Register("timer",reinterpret_cast<void*>(media::service))) {
             unload(); return 0;

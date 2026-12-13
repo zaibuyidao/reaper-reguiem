@@ -2,10 +2,11 @@
 #include "module.hpp"
 #include "artwork.hpp"
 #include "segments.hpp"
-#include "peaks.hpp"
+#include "waveform_mask.hpp"
 #include <optional>
 
 namespace media {
+inline requiem::WaveformMasks waveformMasks;
 struct Cell {
     int row;
     RECT rect;

@@ -78,12 +78,24 @@ void covers::paint(HDC,const Image& image,RECT r){
         if([[(NSTableView*)self.superview selectedRowIndexes] containsIndex:cell.row] &&
            self.window.firstResponder==self.superview)[NSColor.selectedControlTextColor setFill];
         else [NSColor.labelColor setFill];
-        NSBezierPath* path=[NSBezierPath bezierPath];
-        for(int x=r.left;x<r.right;++x){
-            auto [a,b]=requiem::amplitude(cell.data,x-r.left,r.right-r.left,r.bottom-r.top);
-            [path appendBezierPathWithRect:NSMakeRect(x,r.top+a,1,b-a+1)];
-        }
-        [path fill];
+        auto mask=media::waveformMasks.get(cell.data,r.right-r.left,r.bottom-r.top);
+        if(!mask)continue;
+        auto data=CGDataProviderCreateWithData(nullptr,mask->alpha.data(),mask->alpha.size(),nullptr);
+        if(!data)continue;
+        // Quartz image masks normally treat white as transparent.
+        const CGFloat decode[]={1,0};
+        auto image=CGImageMaskCreate(mask->width,mask->height,8,8,mask->width,data,decode,true);
+        CGDataProviderRelease(data);
+        if(!image)continue;
+        auto ctx=NSGraphicsContext.currentContext.CGContext;
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx,r.left,r.bottom);
+        CGContextScaleCTM(ctx,1,-1);
+        const auto dest=CGRectMake(0,0,mask->width,mask->height);
+        CGContextClipToMask(ctx,dest,image);
+        CGContextFillRect(ctx,dest);
+        CGContextRestoreGState(ctx);
+        CGImageRelease(image);
         if(cell.cursor>=0){ink(d.playColor);NSRectFill(NSMakeRect(cell.cursor,r.top,1,r.bottom-r.top));}
     }
     if(d.gridColor){

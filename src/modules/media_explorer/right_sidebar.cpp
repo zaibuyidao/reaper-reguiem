@@ -257,6 +257,14 @@ struct Pane {
 #endif
 } pane;
 
+int maximumWidth(int available){
+    // REAPER caps the shortcut tree at half the full Explorer client width.
+    // Leave room for the list as well when both sidebars are open.
+    RECT client{};
+    GetClientRect(pane.owner,&client);
+    return std::min(int(client.right)/2,available-divider-minListWidth);
+}
+
 RECT bounds(HWND window){
     RECT r{};
     if(!window || !GetWindowRect(window,&r))return {};
@@ -547,7 +555,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         }
         if(msg==WM_MOUSEMOVE && pane.dragging){
             int delta=GET_X_LPARAM(l)-pane.anchor;
-            int maximum=pane.right-bounds(pane.list).left-divider-minListWidth;
+            int maximum=maximumWidth(pane.right-bounds(pane.list).left);
             preferred=std::clamp(pane.right-pane.inset-divider-delta,0,std::max(0,maximum));
             // Like the shortcut tree, leave only the draggable edge at the stop.
             if(preferred<divider)preferred=0;
@@ -644,7 +652,7 @@ void sizeTabs(int width,int bar,int space){
     InvalidateRect(pane.tabs,nullptr,TRUE);
 }
 int reserve(int width){
-    int room=width-divider-minListWidth;
+    int room=maximumWidth(width);
     if(room<0)return 0;
     return divider+(room<divider?0:std::min(preferred,room));
 }

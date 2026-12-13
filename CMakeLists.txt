@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS release")
 endif()
-project(Requiem VERSION 0.0.21 LANGUAGES C CXX)
+project(Requiem VERSION 0.0.22 LANGUAGES C CXX)
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Requiem requires a 64-bit build")
 endif()
@@ -21,7 +21,7 @@ set_target_properties(ucs_reader PROPERTIES POSITION_INDEPENDENT_CODE ON
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_library(requiem MODULE src/core/plugin.cpp ${M}/silence.cpp ${M}/audition.cpp ${M}/artwork.cpp ${M}/artwork_store.cpp
     ${M}/preview_panel.cpp ${M}/radar_overview.cpp ${M}/preview_path.cpp ${M}/search_tags.cpp ${M}/sidebar.cpp ${M}/right_sidebar.cpp ${M}/metadata_panel.cpp
-    ${M}/ucs_columns.cpp ${M}/ucs_menu.cpp)
+    ${M}/waveform_mask.cpp ${M}/ucs_columns.cpp ${M}/ucs_menu.cpp)
 target_link_libraries(requiem PRIVATE ucs_reader)
 target_include_directories(requiem PRIVATE ${M} ${P}/interfaces)
 target_include_directories(requiem SYSTEM PRIVATE vendor/reaper-sdk)

@@ -1,7 +1,6 @@
 #include "radar_overview.hpp"
 #include "artwork.hpp"
-#include "peaks.hpp"
-#include <array>
+#include "waveform_mask.hpp"
 #include <cstdio>
 #ifdef _WIN32
 #include <commctrl.h>
@@ -9,7 +8,6 @@
 
 namespace media::overview {
 namespace {
-constexpr int bins=360;
 constexpr double halfWidth=.65; // shared by the baseline and playback hand
 void (*formatLength)(double,char*,int,double,int){};
 int (*theme)(const char*,int){};
@@ -18,7 +16,7 @@ struct State {
     uint64_t revision{};
     bool reversed{};
     audition::Timing time;
-    std::array<double,bins> levels{};
+    requiem::WaveformMask strip;
     covers::Image ring,frame;
     int paper{-1};
 } state;
@@ -42,19 +40,26 @@ uint32_t mix(uint32_t a,uint32_t b,double amount){
 double strokeCoverage(double distance){
     return std::clamp(halfWidth+.5-distance,0.,1.);
 }
-// Integrate coverage, not amplitudes. A pixel can straddle several angular
-// bins, especially in a short preview. Keep even one-bin transients visible.
-double waveCoverage(double t,double radius,double distance,double scale){
-    const double span=bins/(turn*radius);
-    const double first=t*bins-span*.5,last=first+span;
-    double sum=0;
-    for(int i=int(std::floor(first));i<last;++i){
-        const double width=std::min(last,i+1.)-std::max(first,double(i));
-        const double extent=state.levels[(i+bins)%bins]*scale;
-        const double radial=std::clamp(std::min(2*extent,extent+.5-distance),0.,1.);
-        sum+=width*radial;
+// Wrap the host bitmap clockwise, with positive samples facing out.
+// Skip its straight silence line so the blue circular baseline stays visible.
+double sampleRing(int x,int y,double center,double scale){
+    const auto& strip=state.strip;
+    if(strip.alpha.empty())return 0;
+    const int mid=strip.height/2,skip=strip.axisRadius+1;
+    if(skip>mid)return 0;
+    unsigned sum=0;
+    // Area sample the polar transform once when building the cached ring.
+    for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u){
+        const double dx=x+u/3.,dy=y+v/3.;
+        const double offset=(std::sqrt(dx*dx+dy*dy)-center)/scale;
+        if(std::abs(offset)>=1)continue;
+        int col=std::min(strip.width-1,int(position(dx,dy)*strip.width));
+        if(state.reversed)col=strip.width-1-col;
+        const int distance=skip+int(std::abs(offset)*(mid-skip+1));
+        const int row=offset>=0?mid-distance:mid+distance;
+        sum+=strip.alpha[row*strip.width+col];
     }
-    return sum/span;
+    return sum/(9.*255);
 }
 // Cache the polar projection. A transport tick only moves the hand and updates text.
 void project(int radius,int paper,bool dark){
@@ -81,7 +86,7 @@ void project(int radius,int paper,bool dark){
         const double t=position(x,y);
         const bool selected=t>=state.time.in && t<=state.time.out;
         const auto line=mix(bg,selected?baseline:mutedLine,strokeCoverage(d));
-        pixel=mix(line,selected?green:mutedGreen,waveCoverage(t,r,d,scale));
+        pixel=mix(line,selected?green:mutedGreen,sampleRing(x,y,center,scale));
     }
 }
 // Keep the axis and tip at subpixel precision. Only the bounds of the
@@ -139,7 +144,8 @@ void render(HWND panel,HDC dc,RECT r){
 #ifdef _WIN32
     auto font=CreateFontA(-std::min(12,g.row),0,0,0,400,0,0,0,0,0,0,0,0,"Segoe UI");
 #else
-    auto font=CreateFont(-std::min(12,g.row),0,0,0,400,0,0,0,0,0,0,0,0,nullptr);
+    // SWELL on macOS copies the face name even for the default font.
+    auto font=CreateFont(-std::min(12,g.row),0,0,0,400,0,0,0,0,0,0,0,0,"");
 #endif
     auto old=SelectObject(dc,font);
     SetBkMode(dc,TRANSPARENT);
@@ -178,10 +184,7 @@ bool update(const std::wstring& path,const requiem::Waveform* wave,bool reversed
         state.path=path;
         state.reversed=reversed;
         state.revision=revision;
-        for(int i=0;i<bins;++i){
-            auto [top,bottom]=requiem::amplitude(wave,reversed?bins-1-i:i,bins,204);
-            state.levels[i]=std::max(102-top,bottom-102)*.01;
-        }
+        state.strip=wave?requiem::WaveformMask::render(*wave,360,33):requiem::WaveformMask{};
     }
     if(timing.seconds<=0 && wave)timing.seconds=wave->seconds;
     auto& last=state.time;

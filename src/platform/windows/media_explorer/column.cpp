@@ -3,7 +3,7 @@
 #include <commctrl.h>
 #include "reaper_plugin.h"
 #include "audition.hpp"
-#include "peaks.hpp"
+#include "waveform_mask.hpp"
 #include "columns.hpp"
 #include "computer_tree.hpp"
 #include "artwork.hpp"
@@ -60,12 +60,8 @@ bool cursorTimerRunning{};
 bool dragSegments{}, segmentDropReady{};
 int boundFirst=-1,boundEnd=-1;
 ULONGLONG lastScan{}, lastRows{};
-struct RowImage {
-    int width{},height{};
-    uint64_t revision{};
-    std::vector<unsigned char> bits;
-};
-struct DisplayRow { int index; std::wstring path; RowImage image; };
+requiem::WaveformMasks masks;
+struct DisplayRow { int index; std::wstring path; uint64_t paintedRevision{}; };
 std::vector<DisplayRow> visible;
 std::optional<audition::Cursor> playing;
 struct Press {
@@ -137,21 +133,6 @@ DisplayRow* display(int row) {
     auto offset=static_cast<size_t>(row-visible.front().index);
     return offset<visible.size() && visible[offset].index==row ? &visible[offset] : nullptr;
 }
-bool prepareImage(DisplayRow& row,const RECT& rect) {
-    int width=rect.right-rect.left-2*padding, height=rect.bottom-rect.top;
-    const auto* wave=row.path.empty()?nullptr:peaks.find(row.path);
-    const auto revision=wave?wave->revision:0;
-    if(row.image.width==width && row.image.height==height && row.image.revision==revision) return false;
-    row.image={width,height,revision,{}};
-    if(!wave || width<1 || height<1 || width>4096 || height>512) return true;
-    const int stride=((width+31)/32)*4;
-    row.image.bits.assign(static_cast<size_t>(height)*stride,0);
-    for(int x=0;x<width;++x) {
-        const auto [y1,y2]=requiem::amplitude(wave,x,width,height);
-        for(int y=y1;y<=y2;++y) row.image.bits[y*stride+x/8] |= static_cast<unsigned char>(0x80>>(x%8));
-    }
-    return true;
-}
 void clearPress() {
     HWND old=press.window;
     press={};
@@ -188,6 +169,7 @@ void removeColumns() {
     if(list && addedListStyles)ListView_SetExtendedListViewStyleEx(list,addedListStyles,0);
     addedListStyles=0;
     clearPress();lastPlayedClick={};forgetRows();
+    if(waveform.hidden)masks.clear();
     peaks.setVisible({});covers::visible({});
     changing=false;
 }
@@ -489,9 +471,8 @@ bool bindRows(bool refresh=false) {
         std::wstring path=resolver.path(i);
         auto* previous=display(i);
         if (!previous || previous->path!=path) changed=true;
-        RowImage image;
-        if(previous && previous->path==path) image=std::move(previous->image);
-        next.push_back({i,std::move(path),std::move(image)});
+        auto revision=previous && previous->path==path?previous->paintedRevision:0;
+        next.push_back({i,std::move(path),revision});
     }
     if(next.size()!=visible.size()) changed=true;
     visible.swap(next); dirty=false;
@@ -546,7 +527,7 @@ void updateCursor() {
 COLORREF listColor(COLORREF color,int fallback) {
     return color==CLR_DEFAULT || color==CLR_NONE ? GetSysColor(fallback) : color;
 }
-COLORREF selectedInk(HDC dc) {
+COLORREF selectedInk(COLORREF bg) {
     auto themeInk=[](const char* key,int fallback) {
         const int themed=getThemeColor?getThemeColor(key,0):-1;
         return themed<0?GetSysColor(fallback):COLORREF(themed);
@@ -558,47 +539,74 @@ COLORREF selectedInk(HDC dc) {
     if(focus==GetDlgItem(explorer,1046)) return inactive;
     // Transport controls can leave focus outside the list while REAPER
     // paints a muted selection. Choose ink against the background it painted.
-    RECT clip{};
-    if(GetClipBox(dc,&clip)<=NULLREGION) return inactive;
-    const auto bg=GetPixel(dc,clip.left,(clip.top+clip.bottom)/2);
-    if(bg==CLR_INVALID) return inactive;
     auto brightness=[](COLORREF color) {
         return 299*GetRValue(color)+587*GetGValue(color)+114*GetBValue(color);
     };
     return abs(brightness(bg)-brightness(active))>abs(brightness(bg)-brightness(inactive))?active:inactive;
 }
+// A scrolled list may retain already-painted pixels in the post-paint
+// region. Blend against the row margin once, never against the previous
+// waveform. Keep the row border, native grid and cursor out of the mask.
+struct WaveSurface {
+    std::vector<uint32_t> pixels;
+    std::array<uint32_t,256> palette{};
+    COLORREF ink{CLR_INVALID},paper{CLR_INVALID};
+
+    void paint(HDC dc,const RECT& r,const requiem::WaveformMask& mask,COLORREF text,bool selected){
+        RECT clip{};
+        if(GetClipBox(dc,&clip)<=NULLREGION)return;
+        const int x=r.left+padding,y=r.top;
+        const int left=std::max(0,int(clip.left)-x),right=std::min(mask.width,int(clip.right)-x);
+        const int top=std::max(1,int(clip.top)-y),bottom=std::min(mask.height-1,int(clip.bottom)-y);
+        if(left>=right || top>=bottom)return;
+        // Narrow cursor updates or horizontal scrolling can clip the margins.
+        const int middle=y+(top+bottom)/2;
+        auto bg=GetPixel(dc,x-1,middle);
+        if(bg==CLR_INVALID)bg=GetPixel(dc,x+mask.width,middle);
+        if(bg==CLR_INVALID)bg=GetPixel(dc,x+left,y);
+        if(bg==CLR_INVALID)bg=listColor(ListView_GetBkColor(list),COLOR_WINDOW);
+        if(selected)text=selectedInk(bg);
+        if(ink!=text || paper!=bg){
+            ink=text;paper=bg;
+            for(unsigned a=0;a<256;++a){
+                auto mix=[a](unsigned fg,unsigned bg){return (fg*a+bg*(255-a)+127)/255;};
+                palette[a]=(mix(GetRValue(ink),GetRValue(paper))<<16)|
+                           (mix(GetGValue(ink),GetGValue(paper))<<8)|mix(GetBValue(ink),GetBValue(paper));
+            }
+        }
+        const int w=right-left,h=bottom-top;
+        pixels.resize(size_t(w)*h);
+        for(int v=0;v<h;++v){
+            const auto* alpha=mask.alpha.data()+(v+top)*mask.width+left;
+            for(int u=0;u<w;++u)pixels[v*w+u]=palette[alpha[u]];
+        }
+        BITMAPINFO dib{};
+        auto& info=dib.bmiHeader;
+        info.biSize=sizeof(info);info.biWidth=w;info.biHeight=-h;
+        info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;
+        SetDIBitsToDevice(dc,x+left,y+top,w,h,0,0,0,h,pixels.data(),&dib,DIB_RGB_COLORS);
+    }
+} waveSurface;
 void draw(HDC dc,int row,const RECT& r,COLORREF text) {
     const int saved=SaveDC(dc);
     if(!saved) return;
     IntersectClipRect(dc,r.left,r.top,r.right,r.bottom);
-    const bool selected=(ListView_GetItemState(list,row,LVIS_SELECTED)&LVIS_SELECTED)!=0;
     auto* item=display(row);
-    if(item) prepareImage(*item,r);
-    if(item && !item->image.bits.empty()) {
-        const auto& img=item->image;
-        struct MonoBitmap { BITMAPINFOHEADER info; RGBQUAD palette[2]; } dib{};
-        dib.info.biSize=sizeof(BITMAPINFOHEADER); dib.info.biWidth=img.width; dib.info.biHeight=-img.height;
-        dib.info.biPlanes=1; dib.info.biBitCount=1; dib.info.biCompression=BI_RGB;
-        auto blit=[&](DWORD rop) {
-            StretchDIBits(dc,r.left+padding,r.top,r.right-r.left-2*padding,r.bottom-r.top,0,0,img.width,img.height,
-                img.bits.data(),reinterpret_cast<BITMAPINFO*>(&dib),DIB_RGB_COLORS,rop);
-        };
-        if(selected) text=selectedInk(dc);
-        // Change only the ink pixels so the native row and column grid show through.
-        dib.palette[0]={255,255,255,0};
-        blit(SRCAND);
-        dib.palette[0]={};
-        dib.palette[1]={GetBValue(text),GetGValue(text),GetRValue(text),0};
-        blit(SRCPAINT);
+    const auto* wave=item && !item->path.empty()?peaks.find(item->path):nullptr;
+    const auto* mask=masks.get(wave,r.right-r.left-2*padding,r.bottom-r.top);
+    if(item)item->paintedRevision=wave?wave->revision:0;
+    if(mask){
+        const bool selected=(ListView_GetItemState(list,row,LVIS_SELECTED)&LVIS_SELECTED)!=0;
+        waveSurface.paint(dc,r,*mask,text,selected);
     }
-    if(item && !item->image.bits.empty() && playing && std::isfinite(playing->fraction) && samePath(item->path,playing->path)) {
-            int x=cursorX(r,playing->fraction);
-            SelectObject(dc,GetStockObject(DC_PEN));
-            // The native Media Explorer preview uses its grid/markers color
-            // for the moving play cursor as well.
-            const int themed=getThemeColor?getThemeColor("explorer_grid",0):-1;
-            SetDCPenColor(dc,themed<0?GetSysColor(COLOR_HIGHLIGHTTEXT):COLORREF(themed));
-            MoveToEx(dc,x,r.top,nullptr); LineTo(dc,x,r.bottom);
+    if(mask && playing && std::isfinite(playing->fraction) && samePath(item->path,playing->path)) {
+        int x=cursorX(r,playing->fraction);
+        SelectObject(dc,GetStockObject(DC_PEN));
+        // The native Media Explorer preview uses its grid/markers color
+        // for the moving play cursor as well.
+        const int themed=getThemeColor?getThemeColor("explorer_grid",0):-1;
+        SetDCPenColor(dc,themed<0?GetSysColor(COLOR_HIGHLIGHTTEXT):COLORREF(themed));
+        MoveToEx(dc,x,r.top,nullptr); LineTo(dc,x,r.bottom);
     }
     RestoreDC(dc,saved);
 }
@@ -990,7 +998,7 @@ void detach() {
     if(explorer && IsWindow(explorer)) RemoveWindowSubclass(explorer,parentProc,hookId);
     explorer=list=nullptr;
     resolver.reset(nullptr,nullptr,resourcePath.c_str());
-    playing.reset(); audition::reset();
+    playing.reset(); masks.clear(); waveSurface={}; audition::reset();
 }
 void service() {
     ULONGLONG now=GetTickCount64();
@@ -1040,14 +1048,27 @@ void service() {
         std::vector<std::wstring> paths;
         for(const auto& row:visible) if(!row.path.empty()) paths.push_back(row.path);
         peaksNeedRows=false;
-        if(waveColumn>=0)peaks.setVisible(paths);
         if(artwork.index>=0)covers::visible(paths);
+        if(waveColumn>=0){
+            // Queue neighbors after the viewport. PeakCache cancels obsolete
+            // work and waits for scrolling to settle before probing new files.
+            if(!visible.empty()){
+                const int count=ListView_GetItemCount(list);
+                for(int i=1;i<=2;++i){
+                    if(visible.front().index>=i)paths.push_back(resolver.path(visible.front().index-i));
+                    if(visible.back().index+i<count)paths.push_back(resolver.path(visible.back().index+i));
+                }
+            }
+            peaks.setVisible(paths);
+        }
     }
     if(covers::changed())invalidateColumn(artwork.index);
     if(waveColumn>=0 && peaks.tick()) {
         for(auto& row:visible) {
             RECT r{};
-            if(cell(row.index,r) && prepareImage(row,r)) InvalidateRect(list,&r,FALSE);
+            const auto* wave=row.path.empty()?nullptr:peaks.find(row.path);
+            if(row.paintedRevision!=(wave?wave->revision:0) && cell(row.index,r))
+                InvalidateRect(list,&r,FALSE);
         }
     }
     if(auditionReady && !cursorTimerRunning) {

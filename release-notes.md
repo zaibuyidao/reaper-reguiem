@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.22
+
+- The Waveform column and radar overview now use REAPER’s native waveform renderer. The file list caches recently viewed waveforms for faster scrolling back through large lists.
+- The right sidebar now stops at half the width of Media Explorer, matching the left sidebar. It stops sooner if the file list needs more room.
+
 ## 0.0.21
 
 - Smoothed the radar overview’s playback hand to reduce jagged edges and jitter as it rotates around a small, solid dot.

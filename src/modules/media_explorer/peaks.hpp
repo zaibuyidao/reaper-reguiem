@@ -18,16 +18,16 @@ struct Waveform {
     uint64_t revision = 0;
 };
 
-inline std::pair<int,int> amplitude(const Waveform* wave,int x,int width,int height) {
-    const int mid=height/2,scale=std::max(1,(height-4)/2);
-    if(!wave || wave->bins.empty() || x<0 || x>=width) return {mid,mid};
-        size_t a=x*wave->bins.size()/width;
-        const size_t b=std::max(a+1,(x+1)*wave->bins.size()/width);
-        float lo=0,hi=0;
-        for(;a<b;++a){lo=std::min(lo,wave->bins[a].low);hi=std::max(hi,wave->bins[a].high);}
-        const int y1=std::max(0,mid-static_cast<int>(std::lround(std::min(1.f,hi)*scale)));
-        const int y2=std::min(height-1,mid-static_cast<int>(std::lround(std::max(-1.f,lo)*scale)));
-    return {y1,y2};
+inline PeakBin peakRange(const Waveform& wave,int x,int width) {
+    if(wave.bins.empty() || x<0 || x>=width)return {};
+    size_t a=x*wave.bins.size()/width;
+    const size_t b=std::max(a+1,(x+1)*wave.bins.size()/width);
+    PeakBin range;
+    for(;a<b;++a){
+        range.low=std::min(range.low,wave.bins[a].low);
+        range.high=std::max(range.high,wave.bins[a].high);
+    }
+    return {std::max(-1.f,range.low),std::min(1.f,range.high)};
 }
 
 struct PeakCacheStats {

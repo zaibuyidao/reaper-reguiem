@@ -44,7 +44,7 @@ for suffix, arch in targets.items():
         raise SystemExit('Wrong architecture or missing entry point in ' + path.name)
     assets.append(path)
     print(hashlib.sha256(data).hexdigest(), path.name)
-print('Requiem', tag)
+print(tag)
 print(notes)
 if args.publish:
     import os
@@ -55,6 +55,6 @@ if args.publish:
         print('Existing release preserved. Bump the CMake version to publish a new build.')
     else:
         subprocess.run(['gh', 'release', 'create', tag, '--target', sha, '--draft',
-                        '--title', 'Requiem ' + version, '--notes-file', '-', *assets],
+                        '--title', tag, '--notes-file', '-', *assets],
                        input=notes, encoding='utf-8', check=True)
         subprocess.run(['gh', 'release', 'edit', tag, '--draft=false'], check=True)
