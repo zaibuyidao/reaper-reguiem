@@ -1,5 +1,13 @@
 # Requiem release notes
 
+## 0.0.15
+
+- Added **Requiem → Show right sidebar**. Drag the divider to resize the cover grid. Each cover appears once, in file list order.
+- Click a cover to filter the current database by folder or open the folder directly while browsing files. The current preview stays loaded.
+- The sidebar now caches thumbnails and file fingerprints in SQLite. Reopening a database reuses saved results and checks for added, changed and removed tracks.
+- Removed databases have a seven-day grace period. Background cleanup preserves thumbnails shared with other databases or folders.
+- Fixed missing FLAC covers when REAPER reports image offsets relative to the picture block.
+
 ## 0.0.14
 
 - Fixed missing **Waveform** and **Artwork** cells for same-name files in different database folders. When the path is hidden, Requiem uses the track length and album to distinguish them.

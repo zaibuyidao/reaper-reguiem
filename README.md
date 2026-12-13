@@ -26,7 +26,7 @@ Requiem is a native REAPER extension for browsing, previewing, and arranging aud
 | Linux | x86_64 | `reaper_requiem-x86_64.so` |
 | Linux | ARM64 | `reaper_requiem-aarch64.so` |
 
-macOS builds use ad hoc signing and have no Apple notarization. On Linux, cover art requires the GdkPixbuf runtime.
+macOS builds use ad hoc signing and have no Apple notarization. On Linux, cover art requires the GdkPixbuf runtime. The optional sidebar disk cache uses `libsqlite3.so.0`.
 
 ## Build from source
 

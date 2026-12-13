@@ -1,9 +1,11 @@
 #pragma once
 #include "reaper_plugin.h"
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 
+namespace covers { struct Catalog; }
 namespace requiem {
 struct DatabaseFolder;
 // All public methods run on the source list's UI thread. File I/O belongs to the worker.
@@ -19,8 +21,10 @@ public:
     void shutdown();
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
+    std::uint64_t indexVersion() const;
     std::shared_ptr<const DatabaseFolder> databaseFolders();
-    std::wstring path(int row) const;
+    std::shared_ptr<const covers::Catalog> artworkCatalog() const;
+    std::wstring path(int row,std::uint64_t* identity=nullptr) const;
     std::wstring location() const;
     std::wstring search() const;
     struct Database {

@@ -10,9 +10,21 @@ On macOS, undock Media Explorer and give it focus to see the menu at the top of 
 
 ## Sidebar
 
+### Artwork in the right sidebar
+
+Choose **Requiem → Show right sidebar** to browse covers in the current file list, even when the Artwork column is hidden. The sidebar is off by default. It loads covers in batches while visible, pauses while you drag the divider and cancels pending work when closed. Drag its left edge to change the number of columns. Requiem remembers the width. Each cover fits inside a 160 × 160 px cell with its original proportions. Cells and outer edges have 5 px of spacing.
+
+Each distinct cover appears once, in file list order. Click a cover to open the folder of its first matching file. In a database, this filters the current database by folder and keeps other filters. With search tags enabled, the folder appears as a **Pathname** tag. In a regular folder, the browser enters the directory directly. The current preview stays loaded.
+
+Requiem stores the sidebar index and thumbnails in `Requiem/Data/Artwork/artwork-v1.sqlite3` under the REAPER resource directory. The first scan reads media in the background and saves progress in batches. After a database rescan, Requiem compares file records with the index, reuses matches (including files without covers) and removes deleted tracks from the gallery. Filtering does not remove tracks from the index.
+
+The cache shares thumbnails by image fingerprint. It keeps about 512 MiB of thumbnail data and regenerates evicted images as they come into view. If system SQLite or the cache directory is unavailable, the sidebar uses memory for the session.
+
+When Requiem first detects that a database has been removed from Media Explorer’s shortcuts, it keeps the index for seven days. Adding the database back or opening it again cancels cleanup. A registered database stays protected even if its drive is offline. With the sidebar open, idle time is used to remove expired entries in batches. Cleanup keeps any thumbnail still referenced by another database or a regular folder. It never changes the audio files or REAPER databases.
+
 ### PeekTree and UCS
 
-The tabs at the bottom of the sidebar split its width equally. **PeekTree** opens by default and shows the original Media Explorer shortcuts. **UCS** lets you browse the Universal Category System and filter audio in the current database.
+The tabs at the bottom of the left sidebar split its width equally. **PeekTree** opens by default and shows the original Media Explorer shortcuts. **UCS** lets you browse the Universal Category System and filter audio in the current database.
 
 1. Choose **Requiem → UCS → Download latest Universal Category List...**. Requiem uses the system `curl` client to download the [official multilingual workbook](https://www.dropbox.com/scl/fo/lw1i20cgsm4edsvj3awn1/AP_ZhzG3LlpfFLbX309FbOU?dl=1&e=1&preview=UCS+v8.2.1+Full+Translations.xlsx&rlkey=wa2onzo0difpew1nze6odztlp) in the background. On Linux, make sure `/usr/bin/curl` is available.
 2. If the list already exists, confirm replacement to update it. Requiem converts the workbook to UTF-8 CSV, verifies it before replacing the list, and removes the temporary download. Cancelling or failing to update leaves the existing list intact.

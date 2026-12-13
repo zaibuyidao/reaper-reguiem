@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #endif
 #include "search_tags.hpp"
+#include "right_sidebar.hpp"
 #include "search_filter.hpp"
 #include "ucs_reader.hpp"
 #include "preview_io.hpp"
@@ -160,7 +161,7 @@ void openFolders(){
     auto path=chooseDatabaseFolder(anchor,folders->menuRoot());
     if(path.empty() || !featureEnabled || anchor!=folderButton ||
        location!=rows->location() || folders!=rows->databaseFolders())return;
-    filterFolder(path);
+    filterFolder(owner,path);
 }
 void removeTag(int index){
     auto next=active;
@@ -624,7 +625,7 @@ void relayout(){
     tree.inset(side,sidebar?height:0);
     if(height){
         int y=files.top-std::max(0,int(files.top-search.bottom))/2;
-        RECT dest{sidebar?std::min(side.left,files.left):files.left,y,files.right,y+height};
+        RECT dest{sidebar?std::min(side.left,files.left):files.left,y,right_sidebar::fullRight(files.right),y+height};
         auto old=bounds(panel);
         if(old.left!=dest.left || old.top!=dest.top || old.right!=dest.right || old.bottom!=dest.bottom){
             place(panel,dest);InvalidateRect(panel,nullptr,FALSE);
@@ -635,7 +636,7 @@ void relayout(){
 }
 void submitted(){if(box && !applying)commit=true;}
 bool command(WPARAM command){
-    if(!box || applying)return false;
+    if(!featureEnabled || !box || applying)return false;
     if(LOWORD(command)!=searchId){
         // Refresh rebuilds the native results from the visible keywords.
         if(LOWORD(command)==40018 && !scopeLocation.empty())refreshScope=true;
@@ -685,14 +686,22 @@ void filterUcs(const ucs::Category& category,const ucs::SubCategory* child){
     scroll=0;
     apply(std::move(next),true,true);
 }
-void filterFolder(const std::wstring& folder){
-    if(!featureEnabled)return;
-    auto next=active;
+void filterFolder(HWND explorer,const std::wstring& folder){
+    // With tags off, use an ordinary editable native search. No hidden
+    // scope, lock or additional controls are required for the gallery.
+    if(!featureEnabled){
+        owner=explorer;
+        box=GetDlgItem(owner,searchId);
+    }
+    auto next=featureEnabled?active:parse(rows->search());
     next.path=folder;
-    apply(std::move(next),true,true);
+    apply(std::move(next),true,featureEnabled);
 }
 void update(HWND explorer){
-    if(!featureEnabled)return;
+    if(!featureEnabled){
+        if(owner && !applying && (owner!=explorer || parse(rows->search()).path!=active.path))detach();
+        return;
+    }
     auto input=GetDlgItem(explorer,searchId);
     if(owner!=explorer || input!=box)detach();
     if(!input)return;

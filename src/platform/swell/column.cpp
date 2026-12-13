@@ -3,6 +3,7 @@
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "sidebar.hpp"
+#include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "columns.hpp"
 #include "sizes.hpp"
@@ -134,13 +135,14 @@ void refreshSource() {
         analysis=result;repaint(false,true);
     }
 }
-constexpr int gapMenuIndex=int(extras.size())+4,minMenuIndex=gapMenuIndex+3;
+constexpr int gapMenuIndex=int(extras.size())+5,minMenuIndex=gapMenuIndex+3;
 void checks(HMENU menu) {
     if(!menu)return;
     auto check=[&](unsigned id,bool v){CheckMenuItem(menu,id,v?MF_CHECKED:MF_UNCHECKED);};
     for(auto& c:extras)check(c.command,!c.hidden);
     check(previewArtworkId,preview_artwork::enabled);
     check(previewPathId,preview_path::enabled);
+    check(rightSidebarId,right_sidebar::enabled());
     check(searchTagsId,search_tags::enabled());
     check(fileGridId,fileGrid);
     check(toggleSilenceId,skip);
@@ -167,6 +169,7 @@ HMENU menuItems(){
     for(auto& c:extras)add(h,c.menuLabel().c_str(),c.command);
     add(h,"Show artwork in preview",previewArtworkId);
     add(h,"Show preview file path",previewPathId);
+    add(h,"Show right sidebar",rightSidebarId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,"Skip silence during preview",toggleSilenceId);
     add(h,"Minimum silence to skip",UINT_PTR(g),MF_POPUP);
@@ -222,6 +225,7 @@ bool action(unsigned id) {
         checks(popup);repaint(true,false);return true;
     }
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
+    else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
     else if(id==sizesId){sizes::show(explorer);lastRows={};}
     else if(id==previewArtworkId){
@@ -286,6 +290,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         preview_artwork::relayout();
         search_tags::relayout();
         sidebar::relayout();
+        right_sidebar::relayout();
         preview_path::relayout();
         return result;
     }
@@ -304,6 +309,8 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         }
     }
 #endif
+    if(msg==WM_NOTIFY && l && ((NMHDR*)l)->hwndFrom==list && ((NMHDR*)l)->code==LVN_COLUMNCLICK)
+        right_sidebar::invalidateRows();
     if(msg==WM_NOTIFY && l && rows.readingMetadata()){
         auto hdr=(NMHDR*)l;
         if(hdr->hwndFrom==list && hdr->code==LVN_ITEMCHANGED)return 0;
@@ -412,6 +419,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    right_sidebar::detach();
     sidebar::detach();
     search_tags::detach();
     preview_path::detach();
@@ -479,6 +487,7 @@ void update(){
     refreshSource();
     search_tags::update(explorer);
     sidebar::update(explorer);
+    right_sidebar::update(explorer,list,rows);
     auto play=audition::cursor(explorer);
     bool changed=play.has_value()!=cursor.has_value() ||
         (play && cursor && (play->fraction!=cursor->fraction || play->path!=cursor->path));
@@ -566,6 +575,7 @@ bool initialize(reaper_plugin_info_t* info){
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
     sidebar::init(info,path());
+    right_sidebar::init(info);
     search_tags::init(info,rows);
     preview_path::init(fn,rows);
     sizes::init(read,write);

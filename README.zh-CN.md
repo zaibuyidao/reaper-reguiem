@@ -26,7 +26,7 @@ Requiem 是一款 REAPER 原生扩展，可直接在媒体资源管理器（Medi
 | Linux | x86_64 | `reaper_requiem-x86_64.so` |
 | Linux | ARM64 | `reaper_requiem-aarch64.so` |
 
-macOS 版本采用临时签名，未经 Apple 公证。Linux 版本需要 GdkPixbuf 运行库才能显示封面。
+macOS 版本采用临时签名，未经 Apple 公证。Linux 版本需要 GdkPixbuf 运行库才能显示封面。可选的侧栏磁盘缓存使用 `libsqlite3.so.0`。
 
 ## 从源码构建
 

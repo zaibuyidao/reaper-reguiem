@@ -130,7 +130,7 @@ void navigate(HWND explorer){
     }
     auto folder=std::move(pending.folder);
     pending={};
-    search_tags::filterFolder(folder);
+    search_tags::filterFolder(explorer,folder);
 }
 
 // Shorten the visible text only. Even a partially visible folder retains
@@ -344,6 +344,21 @@ bool notify(NMHDR* header){
     return true;
 }
 #endif
+void openContainingFolder(HWND explorer,const std::wstring& path){
+    if(!rows)return;
+#ifdef _WIN32
+    auto end=path.find_last_of(L"\\/");
+#else
+    auto end=path.rfind(L'/');
+#endif
+    if(end==path.npos)return;
+    pending={};
+    auto folder=path.substr(0,end+1);
+    // A gallery cover belongs to this view. Never switch a folder browser
+    // to a database just because the same file also occurs in its index.
+    if(rows->databaseFolders())search_tags::filterFolder(explorer,folder);
+    else browseFolder(explorer,std::move(folder));
+}
 void init([[maybe_unused]] void* (*fn)(const char*),requiem::RowResolver& resolver){
     rows=&resolver;
 #ifdef __linux__

@@ -11,6 +11,7 @@
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "sidebar.hpp"
+#include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "preview_io.hpp"
 #include "sizes.hpp"
@@ -231,7 +232,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==rightSidebarId || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -275,7 +276,7 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
 }
 void updateMinimumMenu(HMENU menu) {
     // Display options | silence settings | segment settings
-    durationMenu(menu,skipSilence,UINT(extras.size()+4),firstGapId,L"Minimum silence to skip");
+    durationMenu(menu,skipSilence,UINT(extras.size()+5),firstGapId,L"Minimum silence to skip");
     durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip segments shorter than");
     if(GetMenuState(menu,toggleFromStartId,MF_BYCOMMAND)==UINT(-1))
         AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from segment start on click");
@@ -292,6 +293,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,computer_tree::command,MF_BYCOMMAND|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,fileGridId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,fileGridId,MF_BYCOMMAND|(fileGrid?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,rightSidebarId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,rightSidebarId,MF_BYCOMMAND|(right_sidebar::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,searchTagsId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,searchTagsId,MF_BYCOMMAND|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
@@ -308,6 +311,8 @@ bool appendRequiemItems(HMENU menu) {
                     previewArtworkId,L"Show artwork in preview") &&
         AppendMenuW(menu,MF_STRING|(preview_path::enabled?MF_CHECKED:MF_UNCHECKED),
                     previewPathId,L"Show preview file path") &&
+        AppendMenuW(menu,MF_STRING|(right_sidebar::enabled()?MF_CHECKED:MF_UNCHECKED),
+                    rightSidebarId,L"Show right sidebar") &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(skipSilence?MF_CHECKED:MF_UNCHECKED),toggleSilenceId,skipSilenceTitle) &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
@@ -613,7 +618,7 @@ void drawFileGrid(HDC dc,const RECT& clip,int first,int end) {
     auto hd=header();
     const int count=Header_GetItemCount(hd);
     const int y=row.top+2;
-    bool sample=y>=clip.top && y+2<clip.bottom;
+    bool sample=!right_sidebar::dragging() && y>=clip.top && y+2<clip.bottom;
     std::vector<int> edges;
     for(int i=0;i<count;++i){
         RECT col{};
@@ -670,6 +675,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         auto result=DefSubclassProc(h,m,w,l);
         search_tags::relayout();
         sidebar::relayout();
+        right_sidebar::relayout();
         preview_path::relayout();
         return result;
     }
@@ -684,6 +690,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return 0;
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
+        right_sidebar::detach();
         computer_tree::detach();
         sidebar::detach();
         search_tags::detach();
@@ -712,6 +719,12 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if(m==WM_COMMAND && !l) {
         for(auto& c:extras)if(w==c.command){toggleColumn(c);return 0;}
+        if(w==rightSidebarId){
+            right_sidebar::toggle();
+            right_sidebar::update(h,list,resolver);
+            updateWaveformMenuCheck();
+            return 0;
+        }
         if(w==searchTagsId){
             search_tags::toggleEnabled(h);
             updateWaveformMenuCheck();
@@ -812,9 +825,10 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         // until a list mutation or refresh tells us which rows actually changed.
         refreshPending=true;
     }
-    if(m==WM_NOTIFY && l && resolver.readingMetadata()){
+    if(m==WM_NOTIFY && l){
         auto hdr=reinterpret_cast<NMHDR*>(l);
-        if(hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED))return 0;
+        if(!changing && hdr->hwndFrom==list && hdr->code==LVN_COLUMNCLICK)right_sidebar::invalidateRows();
+        if(resolver.readingMetadata() && hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED))return 0;
     }
     if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont() || fileGrid) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
@@ -878,6 +892,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     return DefSubclassProc(h,m,w,l);
 }
 LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(!changing && (m==LVM_SETITEMCOUNT || m==LVM_SORTITEMS || m==LVM_SORTITEMSEX || m==LVM_DELETEALLITEMS))
+        right_sidebar::invalidateRows();
     if(m==LVM_SETITEMCOUNT && !changing)search_tags::submitted();
     if(m==WM_TIMER && w==cursorTimerId) {
         if(cursorTimerRunning && !changing && waveColumn>=0) {
@@ -907,7 +923,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
            || m==LVM_DELETEITEM || m==LVM_INSERTITEMW || m==LVM_INSERTITEMA || m==LVM_SETITEMTEXTW
            || m==LVM_SETITEMTEXTA) forgetRows();
         if(m==LVM_SCROLL || m==LVM_ENSUREVISIBLE || m==WM_VSCROLL || m==WM_MOUSEWHEEL
-           || m==WM_MOUSEHWHEEL || m==WM_HSCROLL || m==WM_SIZE) dirty=true;
+           || m==WM_MOUSEHWHEEL || m==WM_HSCROLL || (m==WM_SIZE && !right_sidebar::dragging())) dirty=true;
     }
     if(waveColumn>=0 && !changing) {
         if(m==WM_SETCURSOR && LOWORD(l)==HTCLIENT && reinterpret_cast<HWND>(w)==h) {
@@ -970,6 +986,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
 }
 void detach() {
     nativeGrid=CLR_INVALID;
+    right_sidebar::detach();
     computer_tree::detach();
     sidebar::detach();
     sizes::detach();
@@ -1010,6 +1027,7 @@ void service() {
     }
     search_tags::update(explorer);
     sidebar::update(explorer);
+    right_sidebar::update(explorer,list,resolver);
     preview_segments::update(explorer,dragSegments);
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
@@ -1069,6 +1087,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     if(!getPath || !peaks.init(info->GetFunc)) return 0;
     const char* path=getPath();
     sidebar::init(info,path?path:"");
+    right_sidebar::init(info);
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);

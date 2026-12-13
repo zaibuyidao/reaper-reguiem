@@ -1,4 +1,5 @@
 #include "rows.hpp"
+#include "artwork_registry.hpp"
 #include "explorer_config.hpp"
 #include "database_folders.hpp"
 #include "columns.hpp"
@@ -50,8 +51,16 @@ struct Record {
     std::uint64_t hash;
     std::uint32_t offset,length;
     std::uint32_t duration{},album{};
+    covers::Key stamp{};
 };
-struct Index {
+struct Index : covers::Catalog {
+    int size() const override {return int(entries.size());}
+    File file(int index) const override {
+        auto& r=entries[index];
+        if(r.length&unknownLayout)return {};
+        auto path=std::string_view(names).substr(r.offset,r.length);
+        return {covers::digest(path,r.stamp),path};
+    }
     std::shared_ptr<DatabaseFolder> folders=std::make_shared<DatabaseFolder>();
     std::string names;
     std::vector<Record> entries;
@@ -63,6 +72,7 @@ struct Index {
         auto& record=entries.back();
         while(!line.empty()){
             auto field=nextField(line);
+            if(field.substr(0,2)=="j:")record.stamp=covers::digest(field,record.stamp);
             if(field.size()<3 || field[1]!=':' || (field[0]!='l' && field[0]!='b'))continue;
             auto value=field.substr(2);
             if(value.size()>4096 || values.size()+value.size()+1>64*1024*1024)continue;
@@ -77,7 +87,7 @@ struct Index {
             else record.album=lastAlbum=offset;
         }
     }
-    std::wstring lookup(std::wstring_view visible,HWND list=nullptr,int row=-1) const {
+    std::wstring lookup(std::wstring_view visible,HWND list=nullptr,int row=-1,covers::Key* id=nullptr) const {
         auto i=visible.find_last_of(wchar_t(sep));
         auto hash=leafHash(visible.substr(i == visible.npos ? 0 : i+1));
         auto it=std::lower_bound(entries.begin(),entries.end(),hash,
@@ -113,6 +123,7 @@ struct Index {
             chosen=&*it;
             found=std::move(candidate);
         }
+        if(id && chosen)*id=file(int(chosen-entries.data())).id;
         return found;
     }
 };
@@ -224,6 +235,7 @@ bool readFiles(const fs::path& file,Cancel cancelled,Visit visit,Data data) {
 template<typename Cancel>
 std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
     auto idx=std::make_shared<Index>();
+    idx->scope=covers::databaseScope(file);
     std::string lastDirectory;
     bool indexed=false;
     if(!readFiles(file,cancelled,[&](const std::string& name,std::string_view fields){
@@ -239,6 +251,9 @@ std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
         auto bytes=static_cast<std::uint32_t>(name.size());
         if(!plainFile(fields)) bytes|=unknownLayout;
         idx->entries.push_back({leafHash(leaf),static_cast<std::uint32_t>(idx->names.size()),bytes});
+        // FILE includes size and modification time. A metadata refresh can
+        // also change the embedded image descriptor without changing the path.
+        idx->entries.back().stamp=covers::digest(fields);
         idx->names.append(name);
         indexed=true;
         return true;
@@ -418,6 +433,7 @@ bool RowResolver::refresh() {
     x.query=std::move(query);x.recursive=recursive;x.leading=leading;
     return changed;
 }
+std::uint64_t RowResolver::indexVersion() const {return impl_?impl_->consumed:0;}
 std::shared_ptr<const DatabaseFolder> RowResolver::databaseFolders(){
     // The file columns may both be hidden, so no row scan is guaranteed.
     if(!impl_)return {};
@@ -466,7 +482,11 @@ void RowResolver::sortByArtwork(){
     click.iItem=-1;click.iSubItem=media::imageSubitem;
     SendMessage(explorer,WM_NOTIFY,click.hdr.idFrom,LPARAM(&click));
 }
-std::wstring RowResolver::path(int row) const {
+std::shared_ptr<const covers::Catalog> RowResolver::artworkCatalog() const {
+    return impl_?impl_->active:nullptr;
+}
+std::wstring RowResolver::path(int row,std::uint64_t* identity) const {
+    if(identity)*identity=0;
     if (!impl_) return {};
     auto& x=*impl_;
     if (row<0 || !x.list) return {};
@@ -479,7 +499,7 @@ std::wstring RowResolver::path(int row) const {
     if (name.size()<=ext.size() || !equal(std::wstring_view(name).substr(name.size()-ext.size()),ext))
         name+=ext;
     if (!absolute(std::wstring_view(x.location)))
-        return x.active ? x.active->lookup(name,x.list,row) : std::wstring{};
+        return x.active ? x.active->lookup(name,x.list,row,identity) : std::wstring{};
     if (absolute(std::wstring_view(name))) return name;
     if (name.front()==wchar_t(sep)) return {};
     // Folder search without leading paths can hide a parent directory. Never guess between
