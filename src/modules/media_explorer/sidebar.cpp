@@ -4,6 +4,7 @@
 #include <uxtheme.h>
 #endif
 #include "sidebar.hpp"
+#include "sidebar_tabs.hpp"
 #include "sizes.hpp"
 #include "search_tags.hpp"
 #include "ucs_columns.hpp"
@@ -21,14 +22,14 @@ namespace media::sidebar {
 void deselectUcs(HWND tree);
 #endif
 namespace {
-constexpr int panelId=0x72d0,peekId=panelId+1,ucsId=panelId+2,editId=panelId+3,
+constexpr int panelId=0x72d0,tabsId=panelId+1,editId=panelId+3,
               clearId=panelId+4,foldId=panelId+5,treeId=panelId+6,messageId=panelId+7;
 std::filesystem::path categoryList,config;
 std::future<ucs::Catalog> pending;
 std::future<ucs::DownloadResult> downloading;
 ucs::Catalog catalog;
 struct Sidebar {
-    HWND owner{},native{},panel{},peek{},ucs{},edit{},clear{},fold{},tree{},message{};
+    HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{};
     bool open{},arranging{},ready{},populated{},updating{},filtered{};
     int bottom{},inset{},height{},width{},bar{};
     std::string query;
@@ -247,8 +248,6 @@ void selectPage(bool open){
 }
 void command(WPARAM w){
     switch(LOWORD(w)){
-        case peekId:selectPage(false);break;
-        case ucsId:selectPage(true);break;
         case clearId:
 #ifdef _WIN32
             SetWindowTextW(side.edit,L"");
@@ -342,6 +341,7 @@ LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
+        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs)==1);return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED){
             auto event=reinterpret_cast<NMTREEVIEW*>(l);
@@ -372,9 +372,6 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     return DefSubclassProc(h,msg,w,l);
 }
 void theme(){
-    HWND selected=side.open?side.ucs:side.peek;
-    if(!(SendMessage(selected,BM_GETSTATE,0,0)&BST_PUSHED))
-        SendMessage(selected,BM_SETSTATE,TRUE,0);
     auto bg=TreeView_GetBkColor(side.native),fg=TreeView_GetTextColor(side.native);
     if(bg==CLR_NONE)bg=GetSysColor(COLOR_WINDOW);
     if(fg==CLR_NONE)fg=GetSysColor(COLOR_WINDOWTEXT);
@@ -386,7 +383,7 @@ void theme(){
         TreeView_SetTextColor(side.tree,fg);
         TreeView_SetLineColor(side.tree,TreeView_GetLineColor(side.native));
         auto name=GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer";
-        for(auto h:{side.peek,side.ucs,side.clear,side.fold,side.edit,side.tree})
+        for(auto h:{side.clear,side.fold,side.edit,side.tree})
             SetWindowTheme(h,name,nullptr);
         InvalidateRect(side.panel,nullptr,TRUE);
     }
@@ -407,9 +404,7 @@ bool create(){
         SetWindowLongPtr(side.native,GWL_STYLE,style|WS_CLIPSIBLINGS);
         side.clipAdded=true;
     }
-    constexpr auto tab=WS_TABSTOP|BS_PUSHBUTTON;
-    side.peek=child(peekId,L"Button",L"PeekTree",tab);
-    side.ucs=child(ucsId,L"Button",L"UCS",tab);
+    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open);
     side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL);
     side.clear=child(clearId,L"Button",L"Clear",WS_TABSTOP);
     side.fold=child(foldId,L"Button",L"Fold",WS_TABSTOP);
@@ -418,12 +413,13 @@ bool create(){
                     TVS_DISABLEDRAGDROP|TVS_SHOWSELALWAYS|WS_TABSTOP);
     if(!side.tree || !SetWindowSubclass(side.tree,treeProc,1,0))return false;
     TreeView_SetExtendedStyle(side.tree,TVS_EX_DOUBLEBUFFER,TVS_EX_DOUBLEBUFFER);
-    return side.peek && side.ucs && side.edit && side.clear && side.fold && side.tree && side.message;
+    return side.tabs && side.edit && side.clear && side.fold && side.tree && side.message;
 }
 #else
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
+        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs)==1);return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED)
             activate(reinterpret_cast<NMTREEVIEW*>(l)->itemNew.hItem);
@@ -443,15 +439,14 @@ bool create(){
     side.panel=SWELL_CreateDialog(nullptr,nullptr,side.owner,(DLGPROC)proc,0);
     if(!side.panel)return false;
     SetWindowLong(side.panel,GWL_ID,panelId);
+    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open);
     SWELL_MakeSetCurParms(1,1,0,0,side.panel,false,false);
-    side.peek=SWELL_MakeButton(0,"PeekTree",peekId,0,0,90,24,0);
-    side.ucs=SWELL_MakeButton(0,"UCS",ucsId,90,0,90,24,0);
     side.edit=SWELL_MakeEditField(editId,0,0,80,24,0);
     side.clear=SWELL_MakeButton(0,"Clear",clearId,80,0,50,24,0);
     side.fold=SWELL_MakeButton(0,"Fold",foldId,130,0,50,24,0);
     side.message=SWELL_MakeLabel(0,"",messageId,0,25,180,60,0);
     side.tree=SWELL_MakeControl("",treeId,"SysTreeView32",TVS_DISABLEDRAGDROP,0,25,180,160,0);
-    return side.peek && side.ucs && side.edit && side.clear && side.fold && side.tree && side.message;
+    return side.tabs && side.edit && side.clear && side.fold && side.tree && side.message;
 }
 #endif
 
@@ -464,19 +459,10 @@ RECT bounds(HWND window){
 }
 void layoutControls(int width,int height,int bar){
     side.width=width;side.height=height;side.bar=bar;
-    int half=width/2;
     int tabTop=height-bar-tabGap(bar);
-    place(side.peek,0,tabTop,half,bar);
-    place(side.ucs,half,tabTop,width-half,bar);
+    place(side.tabs,0,tabTop,width,bar);
+    show(side.tabs,true);
     InvalidateRect(side.panel,nullptr,TRUE);
-    for(auto h:{side.peek,side.ucs})show(h,true);
-#ifdef _WIN32
-    SendMessage(side.peek,BM_SETSTATE,!side.open,0);
-    SendMessage(side.ucs,BM_SETSTATE,side.open,0);
-#else
-    EnableWindow(side.peek,side.open);
-    EnableWindow(side.ucs,!side.open);
-#endif
     for(auto h:{side.edit,side.clear,side.fold})show(h,side.open);
     if(!side.open){
         show(side.tree,false);

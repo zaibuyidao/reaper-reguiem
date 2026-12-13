@@ -38,7 +38,7 @@ When Requiem first detects that a database has been removed from Media Explorer�
 
 ### PeekTree and UCS
 
-The tabs at the bottom of the left sidebar split its width equally. **PeekTree** opens by default and shows the original Media Explorer shortcuts. **UCS** lets you browse the Universal Category System and filter audio in the current database.
+Use the tabs at the bottom of the left sidebar to switch views. **PeekTree** opens by default and shows the original Media Explorer shortcuts. **UCS** lets you browse the Universal Category System and filter audio in the current database.
 
 1. Choose **Requiem → UCS → Download latest Universal Category List...**. Requiem uses the system `curl` client to download the [official multilingual workbook](https://www.dropbox.com/scl/fo/lw1i20cgsm4edsvj3awn1/AP_ZhzG3LlpfFLbX309FbOU?dl=1&e=1&preview=UCS+v8.2.1+Full+Translations.xlsx&rlkey=wa2onzo0difpew1nze6odztlp) in the background. On Linux, make sure `/usr/bin/curl` is available.
 2. If the list already exists, confirm replacement to update it. Requiem converts the workbook to UTF-8 CSV, verifies it before replacing the list, and removes the temporary download. Cancelling or failing to update leaves the existing list intact.

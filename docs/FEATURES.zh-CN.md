@@ -38,7 +38,7 @@ Requiem 首次检测到数据库已从媒体资源管理器的快捷列表移除
 
 ### PeekTree 和 UCS
 
-左侧栏底部的两个分页按钮各占一半宽度。默认打开 **PeekTree**，保留媒体资源管理器原有的快捷方式。切换到 **UCS** 可浏览通用分类系统，并在当前数据库中筛选音频。
+使用左侧栏底部的页签切换视图。默认打开 **PeekTree**，保留媒体资源管理器原有的快捷方式。切换到 **UCS** 可浏览通用分类系统，并在当前数据库中筛选音频。
 
 1. 选择 **Requiem → UCS → Download latest Universal Category List...**。Requiem 通过系统的 `curl` 在后台下载[官方多语言工作簿](https://www.dropbox.com/scl/fo/lw1i20cgsm4edsvj3awn1/AP_ZhzG3LlpfFLbX309FbOU?dl=1&e=1&preview=UCS+v8.2.1+Full+Translations.xlsx&rlkey=wa2onzo0difpew1nze6odztlp)。Linux 用户需确保 `/usr/bin/curl` 可用。
 2. 如果分类表已存在，确认覆盖后才会下载。Requiem 将工作簿转为 UTF-8 CSV，校验通过后替换分类表，并清理临时下载文件。取消或更新失败会保留原表。

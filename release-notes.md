@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.19
+
+- Both sidebars now use the native tabs found in REAPER’s Project Settings, with light and dark styling handled by the host.
+
 ## 0.0.18
 
 - Drag the right sidebar divider to the right edge to collapse the sidebar. Drag it left to reopen the same tab. Requiem remembers the collapsed state across sessions.

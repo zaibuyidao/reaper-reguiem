@@ -5,6 +5,7 @@
 #include <uxtheme.h>
 #endif
 #include "right_sidebar.hpp"
+#include "sidebar_tabs.hpp"
 #include "metadata_panel.hpp"
 #include "artwork.hpp"
 #include "rows.hpp"
@@ -23,7 +24,7 @@ using Clock=std::chrono::steady_clock;
 constexpr char shownKey[]="ShowRightSidebar",widthKey[]="RightSidebarWidth";
 constexpr int panelId=0x72e0,splitId=panelId+1,divider=5,frame=1;
 constexpr int minListWidth=140;
-constexpr int tabId=panelId+2,metaId=tabId+1,artId=tabId+2;
+constexpr int tabId=panelId+2,pagesId=tabId+1;
 constexpr char pageKey[]="RightSidebarPage";
 constexpr int cell=160,gap=5,pitch=cell+gap;
 bool shown{},showMetadata{};
@@ -247,7 +248,7 @@ RECT Viewport::thumb() const {
 namespace {
 
 struct Pane {
-    HWND owner{},list{},panel{},split{},tabs{},meta{},art{};
+    HWND owner{},list{},panel{},split{},tabs{},pages{};
     int right{},inset{},anchor{},bg=-1,fg=-1,back=-1;
     bool arranging{},dragging{};
     std::wstring pressed;
@@ -388,8 +389,7 @@ void colors(){
     if(bg==pane.bg && fg==pane.fg && back==pane.back)return;
     pane.bg=bg;pane.fg=fg;pane.back=back;
 #ifdef _WIN32
-    for(auto h:{pane.panel,pane.meta,pane.art})
-        SetWindowTheme(h,GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer",nullptr);
+    SetWindowTheme(pane.panel,GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer",nullptr);
 #endif
     InvalidateRect(pane.tabs,nullptr,TRUE);
     InvalidateRect(pane.panel,nullptr,TRUE);
@@ -451,16 +451,6 @@ void scrollTo(int pos){
         InvalidateRect(pane.panel,nullptr,FALSE);
     }else gallery.geometry(pane.panel);
 }
-void buttonState(){
-#ifdef _WIN32
-    auto selected=showMetadata?pane.meta:pane.art;
-    if(!(SendMessage(selected,BM_GETSTATE,0,0)&BST_PUSHED))
-        SendMessage(selected,BM_SETSTATE,TRUE,0);
-#else
-    EnableWindow(pane.meta,!showMetadata);
-    EnableWindow(pane.art,showMetadata);
-#endif
-}
 void resizePage(){
     if(showMetadata)metadata.resize(pane.panel);
     else gallery.geometry(pane.panel);
@@ -472,10 +462,6 @@ void switchPage(bool next){
     if(next)gallery.activate(false);
     else metadata.hide();
     pane.pressed.clear();
-#ifdef _WIN32
-    SendMessage(next?pane.art:pane.meta,BM_SETSTATE,FALSE,0);
-#endif
-    buttonState();
     resizePage();
 }
 int hit(int x,int y){
@@ -516,8 +502,8 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 #else
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
-    if(h==pane.tabs && msg==WM_COMMAND){
-        if(LOWORD(w)==metaId || LOWORD(w)==artId)switchPage(LOWORD(w)==metaId);
+    if(h==pane.tabs && msg==WM_NOTIFY && sidebar_tabs::changed(pane.pages,l)){
+        switchPage(TabCtrl_GetCurSel(pane.pages)==0);
         return 0;
     }
     if(msg==WM_ERASEBKGND)return 1;
@@ -648,32 +634,13 @@ HWND create(int id){
 bool createTabs(){
     pane.tabs=create(tabId);
     if(!pane.tabs)return false;
-#ifdef _WIN32
-    auto button=[](const wchar_t* name,int id){
-        auto h=CreateWindowExW(0,L"Button",name,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-            0,0,1,1,pane.tabs,HMENU(INT_PTR(id)),nullptr,nullptr);
-        auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
-        SendMessage(h,WM_SETFONT,font?font:LRESULT(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
-        return h;
-    };
-    pane.meta=button(L"Metadata",metaId);
-    pane.art=button(L"Artwork",artId);
-#else
-    SWELL_MakeSetCurParms(1,1,0,0,pane.tabs,false,false);
-    pane.meta=SWELL_MakeButton(0,"Metadata",metaId,0,0,90,24,0);
-    pane.art=SWELL_MakeButton(0,"Artwork",artId,90,0,90,24,0);
-#endif
-    return pane.meta && pane.art;
+    pane.pages=sidebar_tabs::create(pane.tabs,pagesId,"Metadata","Artwork",!showMetadata);
+    return pane.pages!=nullptr;
 }
 void sizeTabs(int width,int bar,int space){
-    int half=width/2;
-    for(auto h:{pane.meta,pane.art}){
-        int left=h==pane.meta?0:half;
-        SetWindowPos(h,nullptr,left,space,h==pane.meta?half:width-half,bar,
-                     SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS);
-        ShowWindow(h,SW_SHOWNA);
-    }
-    buttonState();
+    SetWindowPos(pane.pages,nullptr,0,space,width,bar,
+                 SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS);
+    ShowWindow(pane.pages,SW_SHOWNA);
     InvalidateRect(pane.tabs,nullptr,TRUE);
 }
 int reserve(int width){
@@ -800,10 +767,7 @@ void update(HWND owner,HWND list,requiem::RowResolver& rows){
     relayout();
     bool visible=pane.inset && !pane.dragging && IsWindowVisible(pane.panel);
     gallery.activate(visible && !showMetadata);
-    if(visible){
-        buttonState();
-        if(showMetadata)metadata.update(pane.panel,list,rows);
-    }
+    if(visible && showMetadata)metadata.update(pane.panel,list,rows);
     if(!gallery.active)return;
     if(gallery.scan(list,rows))gallery.geometry(pane.panel,true);
     else if(gallery.refresh())InvalidateRect(pane.panel,nullptr,FALSE);
