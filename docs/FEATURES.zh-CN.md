@@ -10,6 +10,33 @@
 
 ## 侧栏
 
+### PeekTree 和 UCS
+
+侧栏底部的两个分页按钮各占一半宽度。默认打开 **PeekTree**，保留媒体资源管理器原有的快捷方式。切换到 **UCS** 可浏览通用分类系统，并在当前数据库中筛选音频。
+
+1. 选择 **Requiem → UCS → Download latest Universal Category List...**。Requiem 通过系统的 `curl` 在后台下载[官方多语言工作簿](https://www.dropbox.com/scl/fo/lw1i20cgsm4edsvj3awn1/AP_ZhzG3LlpfFLbX309FbOU?dl=1&e=1&preview=UCS+v8.2.1+Full+Translations.xlsx&rlkey=wa2onzo0difpew1nze6odztlp)。Linux 用户需确保 `/usr/bin/curl` 可用。
+2. 如果分类表已存在，确认覆盖后才会下载。Requiem 将工作簿转为 UTF-8 CSV，校验通过后替换分类表，并清理临时下载文件。取消或更新失败会保留原表。
+3. 打开 **UCS**。侧栏只读取 REAPER 资源目录下的 `Requiem/Data/_categorylist.csv`，可离线使用。分类树默认折叠，展开 **Category**（主分类）可查看其下的 **SubCategory**（子分类）。
+
+主分类和子分类的文字左边缘对齐。折叠时箭头向右，展开时箭头向下。两个分页共用 **Row height and text size → Tree arrow size** 设置。Windows 下的 UCS 分类树也沿用系统虚线。
+
+在 **Requiem → UCS → Language** 中可选择 21 种语言，默认为英文。**UCS** 菜单中的两种显示模式始终只勾选一项。
+
+- **Show English and translations side by side** 在左侧保留英文，右侧显示所选语言的译名。选择英文时，名称只显示一次。
+- **Show CatID on the right** 在左侧按所选语言显示名称，右侧显示子分类的 CatID。主分类没有独立的 CatID，右侧留空。
+
+Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换任一设置都会保留当前数据库的筛选条件。
+
+在 UCS 搜索框中输入英文或所选语言的名称可同时筛选两级分类。匹配主分类时显示其全部子分类，匹配子分类时保留对应的主分类。**Clear** 清空搜索并恢复完整列表，**Fold** 折叠所有主分类并保留搜索内容。
+
+### UCS 元数据与数据库筛选
+
+1. 选择 **Requiem → UCS → Check UCS metadata columns...**。Requiem 会检查自定义列的键名 `IXML:USER:CATEGORY`、`IXML:USER:SUBCATEGORY` 和 `IXML:USER:CATID`。菜单项前的勾号表示三列均已配置。确认后仅补齐缺失的列，已有列的名称和位置不变。
+2. 在数据库中选中需要筛选的音频文件，执行 **Re-read metadata from media**。该操作会将文件中已有的标签重新读入数据库。添加列不会给音频写入标签。
+3. 保持 **Enable search tags and lock** 和 REAPER 的用户自定义元数据列搜索选项开启。点击子分类名称，按对应的 CatID 筛选。点击主分类名称，筛选该分类下的全部子分类，包括在 UCS 搜索框中过滤掉的子分类。点击箭头只展开或折叠分类。
+
+标签栏显示一个 **CatID** 或 **Category** 标签，选择其他分类会替换当前标签。主搜索框仍可输入关键词。点击标签上的 **×** 可移除 UCS 条件，保留路径和关键词。**Clear** 和 **Fold** 只影响侧栏。
+
 ### My Computer（Windows）
 
 **Requiem → Show drives under My Computer**（在 My Computer 下显示驱动器）默认勾选。点击 **My Computer** 即可展开驱动器列表，右侧仍显示当前目录。每个驱动器显示盘符和卷标，例如 `E:\ [SFX]`。没有卷标或无法读取卷标时只显示盘符，例如 `E:\`。

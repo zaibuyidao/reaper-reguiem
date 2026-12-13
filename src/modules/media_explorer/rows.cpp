@@ -1,4 +1,5 @@
 #include "rows.hpp"
+#include "explorer_config.hpp"
 #include "database_folders.hpp"
 #include "columns.hpp"
 
@@ -32,17 +33,64 @@ std::uint64_t leafHash(std::wstring_view s) {
     return h;
 }
 constexpr std::uint32_t unknownLayout=1u<<31;
-struct Record { std::uint64_t hash; std::uint32_t offset, length; };
+// Read one REAPER token without treating slashes in metadata as path separators.
+std::string_view nextField(std::string_view& line) {
+    auto start=line.find_first_not_of(" \t\r\n");
+    if(start==line.npos){line={};return {};}
+    const char quote=line[start];
+    const bool quoted=quote=='"' || quote=='\'' || quote=='`';
+    if(quoted)++start;
+    auto end=quoted?line.find(quote,start):line.find_first_of(" \t\r\n",start);
+    if(quoted && end==line.npos){line={};return {};}
+    auto field=line.substr(start,end-start);
+    line=end==line.npos?std::string_view{}:line.substr(end+(quoted?1:0));
+    return field;
+}
+struct Record {
+    std::uint64_t hash;
+    std::uint32_t offset,length;
+    std::uint32_t duration{},album{};
+};
 struct Index {
     std::shared_ptr<DatabaseFolder> folders=std::make_shared<DatabaseFolder>();
     std::string names;
     std::vector<Record> entries;
-    std::wstring lookup(std::wstring_view visible) const {
+    // Keep the original DATA values in one bounded pool. Consecutive tracks
+    // typically share an album, so store that value only once per run.
+    std::string values=std::string(1,'\0');
+    std::uint32_t lastAlbum{};
+    void metadata(std::string_view line) {
+        auto& record=entries.back();
+        while(!line.empty()){
+            auto field=nextField(line);
+            if(field.size()<3 || field[1]!=':' || (field[0]!='l' && field[0]!='b'))continue;
+            auto value=field.substr(2);
+            if(value.size()>4096 || values.size()+value.size()+1>64*1024*1024)continue;
+            if(field[0]=='b' && value==values.c_str()+lastAlbum){
+                record.album=lastAlbum;
+                continue;
+            }
+            auto offset=static_cast<std::uint32_t>(values.size());
+            values.append(value);
+            values.push_back('\0');
+            if(field[0]=='l')record.duration=offset;
+            else record.album=lastAlbum=offset;
+        }
+    }
+    std::wstring lookup(std::wstring_view visible,HWND list=nullptr,int row=-1) const {
         auto i=visible.find_last_of(wchar_t(sep));
         auto hash=leafHash(visible.substr(i == visible.npos ? 0 : i+1));
         auto it=std::lower_bound(entries.begin(),entries.end(),hash,
             [](const Record& entry, std::uint64_t key){return entry.hash < key;});
-        std::wstring found;
+        // Only inspect native cells after two distinct paths match the
+        // displayed suffix. Sorting and filtering can reorder the rows.
+        std::wstring found,duration,album;
+        const Record* chosen=nullptr;
+        bool compareMetadata=false;
+        auto compatible=[&](const Record& r){
+            return (!r.duration || duration.empty() || equal(wide(values.c_str()+r.duration),duration)) &&
+                   (!r.album || album.empty() || equal(wide(values.c_str()+r.album),album));
+        };
         for (;it!=entries.end() && it->hash==hash;++it) {
             auto candidate=wide(std::string_view(names).substr(it->offset,it->length & ~unknownLayout));
             if (candidate.size()<visible.size()) continue;
@@ -50,22 +98,27 @@ struct Index {
             if (start && candidate[start-1]!=wchar_t(sep)) continue;
             if (!equal(std::wstring_view(candidate).substr(start),visible)) continue;
             if (it->length & unknownLayout) return {};
-            if (!found.empty() && !equal(found,candidate)) return {};
+            if(chosen && equal(found,candidate))continue;
+            if(chosen && !compareMetadata){
+                if(!list || row<0)return {};
+                duration=cell(list,row,19);
+                album=cell(list,row,6);
+                compareMetadata=true;
+                if(!compatible(*chosen)){chosen=nullptr;found.clear();}
+            }
+            // Missing data cannot rule a candidate out. Never pick the
+            // first path if two different files still fit the row.
+            if(compareMetadata && !compatible(*it))continue;
+            if(chosen)return {};
+            chosen=&*it;
             found=std::move(candidate);
         }
         return found;
     }
 };
 std::string token(std::string_view line,std::string_view* tail=nullptr) {
-    size_t start=line.find_first_not_of(" \t");
-    if (start==line.npos) return {};
-    char quote=line[start];
-    bool quoted=quote=='"' || quote=='\'' || quote=='`';
-    if (quoted) ++start;
-    size_t end=quoted ? line.find(quote,start) : line.find_first_of(" \t\r\n",start);
-    if (quoted && end==line.npos) return {};
-    if (tail) *tail=end==line.npos ? std::string_view{} : line.substr(end+(quoted?1:0));
-    std::string value(line.substr(start,end==line.npos ? line.npos : end-start));
+    std::string value(nextField(line));
+    if(tail)*tail=line;
     slashes(value);
     return value;
 }
@@ -96,7 +149,7 @@ std::vector<Database> databases(const std::wstring& resource) {
     for (std::string line;std::getline(ini,line);) {
         if (!line.empty() && line.back()=='\r') line.pop_back();
         if (line.size()>=3 && line.compare(0,3,"\xef\xbb\xbf")==0) line.erase(0,3);
-        if (!line.empty() && line.front()=='[') { inSection=line=="[reaper_explorer]"; continue; }
+        if (!line.empty() && line.front()=='[') { inSection=line==media::explorerSection; continue; }
         if (!inSection || line.compare(0,8,"Shortcut")!=0) continue;
         auto eq=line.find('=');
         size_t pos=line.size()>8 && line[8]=='T' ? 9 : 8;
@@ -140,14 +193,20 @@ fs::path databaseFile(const std::wstring& resource, const std::wstring& location
     if (name.find_first_of(L"/\\:")!=name.npos || !usable(name)) return {};
     return nativePath(resource)/"MediaDB"/nativePath(name);
 }
-template<typename Cancel,typename Visit>
-bool readFiles(const fs::path& file,Cancel cancelled,Visit visit) {
+template<typename Cancel,typename Visit,typename Data>
+bool readFiles(const fs::path& file,Cancel cancelled,Visit visit,Data data) {
     std::ifstream stream(file,std::ios::binary);
     if (!stream) return false;
     std::string base;
     std::uint64_t n=0;
+    bool haveFile=false;
     for (std::string line;std::getline(stream,line);) {
         if ((++n % 256)==0 && cancelled()) return false;
+        if(line.compare(0,5,"DATA ")==0){
+            if(haveFile)data(std::string_view(line).substr(5));
+            continue;
+        }
+        haveFile=false;
         if (line.compare(0,5,"PATH ")==0) { base=token(std::string_view(line).substr(5));continue; }
         if (line.compare(0,5,"FILE ")!=0) continue;
         std::string_view fields;
@@ -158,6 +217,7 @@ bool readFiles(const fs::path& file,Cancel cancelled,Visit visit) {
             name=base+(base.back()==sep?"":std::string(1,sep))+name;
         }
         if (!visit(name,fields))return false;
+        haveFile=true;
     }
     return stream.eof() && !cancelled();
 }
@@ -165,7 +225,9 @@ template<typename Cancel>
 std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
     auto idx=std::make_shared<Index>();
     std::string lastDirectory;
+    bool indexed=false;
     if(!readFiles(file,cancelled,[&](const std::string& name,std::string_view fields){
+        indexed=false;
         if (idx->names.size()+name.size()>192ULL*1024*1024 || idx->entries.size()>=2000000) return false;
         auto pos=name.find_last_of(sep);
         auto leaf=wide(std::string_view(name).substr(pos==name.npos ? 0 : pos+1));
@@ -178,7 +240,10 @@ std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
         if(!plainFile(fields)) bytes|=unknownLayout;
         idx->entries.push_back({leafHash(leaf),static_cast<std::uint32_t>(idx->names.size()),bytes});
         idx->names.append(name);
+        indexed=true;
         return true;
+    },[&](std::string_view data){
+        if(indexed)idx->metadata(data);
     }))return {};
     std::sort(idx->entries.begin(),idx->entries.end(),[](const Record& a,const Record& b){return a.hash<b.hash;});
     return idx;
@@ -204,7 +269,7 @@ Database findDatabase(const std::wstring& resource,const std::wstring& file,
             [&](const std::string& name,std::string_view){
                 match=equal(wide(name),file);
                 return !match;
-            });
+            },[](std::string_view){});
         if(match)return db;
     }
     return {};
@@ -414,7 +479,7 @@ std::wstring RowResolver::path(int row) const {
     if (name.size()<=ext.size() || !equal(std::wstring_view(name).substr(name.size()-ext.size()),ext))
         name+=ext;
     if (!absolute(std::wstring_view(x.location)))
-        return x.active ? x.active->lookup(name) : std::wstring{};
+        return x.active ? x.active->lookup(name,x.list,row) : std::wstring{};
     if (absolute(std::wstring_view(name))) return name;
     if (name.front()==wchar_t(sep)) return {};
     // Folder search without leading paths can hide a parent directory. Never guess between

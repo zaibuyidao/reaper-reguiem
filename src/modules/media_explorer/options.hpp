@@ -24,6 +24,7 @@ constexpr char previewPathKey[]="ShowPreviewFilePath";
 constexpr unsigned computerTreeId=previewPathId+1;
 constexpr unsigned fileGridId=computerTreeId+1;
 constexpr unsigned searchTagsId=fileGridId+1;
+constexpr unsigned checkUcsId=searchTagsId+1;
 // Retain the setting from the horizontal-only preview build.
 constexpr char fileGridKey[]="ShowFileListRowSeparators";
 }

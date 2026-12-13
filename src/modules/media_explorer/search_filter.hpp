@@ -10,6 +10,9 @@ namespace media::search_tags {
 struct Filter {
     std::wstring path,search;
     std::vector<std::wstring> previous{};
+    struct UcsScope {
+        std::wstring label,expression,compact;
+    } ucs{};
     std::wstring prefix() const {
         std::wstring s;
         for(const auto& term:previous)s+=term+L" OR ";
@@ -18,16 +21,28 @@ struct Filter {
     bool grouped() const {return !path.empty() && !previous.empty();}
     std::wstring query() const {
         auto words=prefix()+search;
-        if(path.empty())return words;
-        auto scope=L"\""+path+L"\"";
-        // REAPER requires spaces inside the parentheses. Keep the path
-        // outside the group so it applies to every alternative.
-        if(grouped())return scope+L" ( "+words+L" )";
-        return words.empty()?scope:scope+L" "+words;
+        std::wstring scope;
+        if(!path.empty())scope=L"\""+path+L"\"";
+        if(!ucs.expression.empty()){
+            if(!scope.empty())scope+=L' ';
+            // Leave space for the keyword group, the path and the terminator.
+            auto size=scope.size()+ucs.expression.size()+(words.empty()?0:words.size()+5);
+            scope+=size>=512 && !ucs.compact.empty()?ucs.compact:ucs.expression;
+        }
+        if(scope.empty())return words;
+        if(words.empty())return scope;
+        // Spaces inside parentheses are significant to REAPER. Both scopes
+        // must apply to every alternative, including a manually typed OR.
+        if(grouped() || !ucs.expression.empty())return scope+L" ( "+words+L" )";
+        return scope+L" "+words;
     }
     void remove(size_t index){
         if(!path.empty()){
             if(!index){path.clear();return;}
+            --index;
+        }
+        if(!ucs.expression.empty()){
+            if(!index){ucs={};return;}
             --index;
         }
         if(index<previous.size())previous.erase(previous.begin()+index);

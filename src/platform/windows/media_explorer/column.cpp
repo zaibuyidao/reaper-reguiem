@@ -10,6 +10,8 @@
 #include "preview_artwork.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
+#include "sidebar.hpp"
+#include "ucs_menu.hpp"
 #include "preview_io.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
@@ -229,7 +231,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -317,6 +319,7 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
+        ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -445,7 +448,8 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         const auto& msg=*reinterpret_cast<const MSG*>(l);
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
-            for(auto menu:{minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
+            for(auto menu:{ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
+                           minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
                 int item=MenuItemFromPoint(nullptr,menu,msg.pt);
                 if(item>=0) {command=GetMenuItemID(menu,item);break;}
@@ -665,10 +669,15 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_SIZE){
         auto result=DefSubclassProc(h,m,w,l);
         search_tags::relayout();
+        sidebar::relayout();
         preview_path::relayout();
         return result;
     }
     if(m==WM_DESTROY) sizes::detach();
+    if(m==WM_COMMAND && !l && ucs_menu::command(h,UINT(w))){
+        ucs_menu::checks(waveformMenu);
+        return 0;
+    }
     if(m==WM_COMMAND && w==sizesId && !l) {
         sizes::show(h);
         dirty=true;
@@ -676,6 +685,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
         computer_tree::detach();
+        sidebar::detach();
         search_tags::detach();
         preview_path::detach();
         preview_artwork::detach();
@@ -688,6 +698,10 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             if(opening==root) { updateRequiemChecks(root); return 0; }
             // REAPER refreshes command states for every nested popup. Handle
             // our own children here so the host never clears their checkmarks.
+            if(opening==ucs_menu::submenu(root) || opening==ucs_menu::languageMenu(root)){
+                ucs_menu::checks(root);
+                return 0;
+            }
             if(opening==minimumMenu(root)) {checkDuration(opening,firstMinimumId);return 0;}
             if(opening==gapMenu(root)) {checkDuration(opening,firstGapId);return 0;}
         }
@@ -787,7 +801,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         else {
             const auto menu=reinterpret_cast<HMENU>(l);
             const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu || menu==minimumMenu(explorerPopup.checkboxMenu)
-                || menu==gapMenu(explorerPopup.checkboxMenu));
+                || menu==gapMenu(explorerPopup.checkboxMenu) || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
+                || menu==ucs_menu::languageMenu(explorerPopup.checkboxMenu));
             explorerPopup.selectedCommand=ours && !(HIWORD(w)&MF_POPUP) && isRequiemCommand(LOWORD(w)) ? LOWORD(w) : 0;
         }
     }
@@ -956,6 +971,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
 void detach() {
     nativeGrid=CLR_INVALID;
     computer_tree::detach();
+    sidebar::detach();
     sizes::detach();
     search_tags::detach();
     preview_path::detach();
@@ -993,6 +1009,7 @@ void service() {
         if(preview_artwork::enabled)preview_artwork::update(explorer,path);
     }
     search_tags::update(explorer);
+    sidebar::update(explorer);
     preview_segments::update(explorer,dragSegments);
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
@@ -1045,12 +1062,13 @@ void toggleColumn(ExtraColumn& c) {
 
 void media::service(){tick();}
 void media::shutdown(){
-    detach(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
+    detach(); sidebar::shutdown(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
     if(!getPath || !peaks.init(info->GetFunc)) return 0;
     const char* path=getPath();
+    sidebar::init(info,path?path:"");
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;
     if(n>0) { resourcePath.resize(n); MultiByteToWideChar(CP_UTF8,0,path,-1,resourcePath.data(),n); resourcePath.pop_back(); }
     auditionReady=audition::init(info->GetFunc);

@@ -1,0 +1,683 @@
+#ifdef _WIN32
+#include <windows.h>
+#include <commctrl.h>
+#include <uxtheme.h>
+#endif
+#include "sidebar.hpp"
+#include "sizes.hpp"
+#include "search_tags.hpp"
+#include "ucs_columns.hpp"
+#include "ucs_reader.hpp"
+#include "ucs_import.hpp"
+#include "ucs_menu.hpp"
+#include "preview_io.hpp"
+#include "silence.hpp"
+#include <algorithm>
+#include <chrono>
+#include <future>
+
+namespace media::sidebar {
+#ifdef __APPLE__
+void deselectUcs(HWND tree);
+#endif
+namespace {
+constexpr int panelId=0x72d0,peekId=panelId+1,ucsId=panelId+2,editId=panelId+3,
+              clearId=panelId+4,foldId=panelId+5,treeId=panelId+6,messageId=panelId+7;
+std::filesystem::path categoryList,config;
+std::future<ucs::Catalog> pending;
+std::future<ucs::DownloadResult> downloading;
+ucs::Catalog catalog;
+struct Sidebar {
+    HWND owner{},native{},panel{},peek{},ucs{},edit{},clear{},fold{},tree{},message{};
+    bool open{},arranging{},ready{},populated{},updating{},filtered{};
+    int bottom{},inset{},height{},width{},bar{};
+    std::string query;
+#ifdef _WIN32
+    COLORREF bg{CLR_INVALID},fg{CLR_INVALID};
+    HBRUSH brush{};
+    bool clipAdded{};
+#endif
+} side;
+
+#ifdef _WIN32
+// Media Explorer consumes VK_BACK before extension accelerators run. Translate
+// just this edit's key in its UI thread, leaving deletion to the native EDIT.
+HHOOK editHook{};
+LRESULT CALLBACK editMessage(int code,WPARAM flag,LPARAM data){
+    if(code==HC_ACTION && flag==PM_REMOVE){
+        auto msg=reinterpret_cast<MSG*>(data);
+        if(msg->hwnd==side.edit && msg->message==WM_KEYDOWN && msg->wParam==VK_BACK &&
+           GetFocus()==side.edit){
+            SendMessageW(side.edit,WM_CHAR,VK_BACK,msg->lParam);
+            msg->message=WM_NULL;
+        }
+    }
+    return CallNextHookEx(editHook,code,flag,data);
+}
+void watchEdit(bool focus){
+    if(focus && !editHook)editHook=SetWindowsHookExW(WH_GETMESSAGE,editMessage,nullptr,GetCurrentThreadId());
+    if(!focus && editHook){
+        UnhookWindowsHookEx(editHook);
+        editHook=nullptr;
+    }
+}
+#else
+reaper_plugin_info_t* host{};
+int editKey(MSG* msg,accelerator_register_t*){
+    if(!side.open || !side.edit || msg->wParam!=VK_BACK ||
+       (msg->message!=WM_KEYDOWN && msg->message!=WM_KEYUP) || GetFocus()!=side.edit)return 0;
+#ifdef __APPLE__
+    return -10;
+#else
+    return -1;
+#endif
+}
+accelerator_register_t accelerator{editKey,true,nullptr};
+#endif
+
+int tabGap(int bar){return std::max(3,bar/7);}
+int tabSpace(int bar){return bar+2*tabGap(bar);}
+void frame(HDC dc,RECT r){
+    if(!side.open || !side.bar)return;
+    r.bottom-=tabSpace(side.bar);
+    if(r.bottom<=1 || r.right<=1)return;
+#ifdef _WIN32
+    auto mix=[](int bg,int fg){return (7*bg+fg)/8;};
+    auto color=RGB(mix(GetRValue(side.bg),GetRValue(side.fg)),
+                   mix(GetGValue(side.bg),GetGValue(side.fg)),
+                   mix(GetBValue(side.bg),GetBValue(side.fg)));
+#else
+    auto color=GetSysColor(COLOR_3DSHADOW);
+#endif
+    auto brush=CreateSolidBrush(color);
+    auto line=[&](int x,int y,int right,int bottom){
+        RECT edge{x,y,right,bottom};
+        FillRect(dc,&edge,brush);
+    };
+    line(0,0,r.right,1);
+    line(0,r.bottom-1,r.right,r.bottom);
+    line(0,1,1,r.bottom-1);
+    line(r.right-1,1,r.right,r.bottom-1);
+    DeleteObject(brush);
+}
+
+void show(HWND h,bool visible){
+    if(bool(IsWindowVisible(h))!=visible)ShowWindow(h,visible?SW_SHOWNA:SW_HIDE);
+}
+void place(HWND h,int x,int y,int w,int height){
+    SetWindowPos(h,nullptr,x,y,std::max(1,w),std::max(1,height),
+        SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
+}
+void message(const char* text){
+#ifdef _WIN32
+    SetWindowTextW(side.message,audition::decode(text).c_str());
+#else
+    SetWindowText(side.message,text);
+#endif
+    show(side.tree,side.open && !*text);
+    show(side.message,side.open && *text);
+}
+// Tree item indices always refer to the English CSV rows. The visible
+// label can change without touching selection, expansion or the active CatID.
+struct Entry {
+    const ucs::Category* category{};
+    const ucs::SubCategory* child{};
+    const ucs::Label& label() const {
+        if(child)return *child;
+        return *category;
+    }
+    const std::string& primary() const {
+        return ucs_menu::sideBySide()?label().name:label().text(ucs_menu::language());
+    }
+    const char* secondary() const {
+        if(!category)return nullptr;
+        // Only subcategories have a CatID. A category prefix is a search
+        // optimization, not an identifier supplied by the workbook.
+        if(!ucs_menu::sideBySide())return child?child->catId.c_str():nullptr;
+        auto language=ucs_menu::language();
+        if(!language)return nullptr;
+        const auto& text=label().translations[language-1];
+        return text.empty()?nullptr:text.c_str();
+    }
+};
+Entry entry(HTREEITEM item){
+    auto index=[](HTREEITEM node){
+        TVITEM data{};
+        data.hItem=node;
+        data.mask=TVIF_HANDLE|TVIF_PARAM;
+        return TreeView_GetItem(side.tree,&data)?size_t(data.lParam):size_t(-1);
+    };
+    auto parent=TreeView_GetParent(side.tree,item);
+    auto i=index(parent?parent:item);
+    if(i>=catalog.size())return {};
+    const auto& category=catalog[i];
+    if(!parent)return {&category,nullptr};
+    auto j=index(item);
+    if(j>=category.children.size())return {};
+    return {&category,&category.children[j]};
+}
+std::string displayName(Entry row){
+#ifdef __APPLE__
+    // AppKit supplies the outline cell with its string, not its HTREEITEM.
+    if(auto right=row.secondary())return row.primary()+"\t"+right;
+#endif
+    return row.primary();
+}
+HTREEITEM insert(HTREEITEM parent,Entry source,size_t index){
+    auto name=displayName(source);
+    TV_INSERTSTRUCT item{};
+    item.hParent=parent;
+    item.hInsertAfter=TVI_LAST;
+    item.item.mask=TVIF_TEXT|TVIF_CHILDREN|TVIF_PARAM;
+    item.item.lParam=LPARAM(index);
+    item.item.cChildren=parent==TVI_ROOT;
+#ifdef _WIN32
+    auto label=audition::decode(name.c_str());
+    item.item.pszText=label.data();
+#else
+    item.item.pszText=name.data();
+#endif
+    return TreeView_InsertItem(side.tree,&item);
+}
+
+void activate(HTREEITEM item){
+    if(!item || side.updating || !side.open || !side.ready)return;
+    auto row=entry(item);
+    if(row.category)search_tags::filterUcs(*row.category,row.child);
+}
+
+std::string query(){
+#ifdef _WIN32
+    wchar_t text[512]{};
+    GetWindowTextW(side.edit,text,512);
+    return silence::utf8(text);
+#else
+    char text[2048]{};
+    GetWindowText(side.edit,text,sizeof(text));
+    return text;
+#endif
+}
+
+void populate(){
+    side.query=query();
+    if(downloading.valid() && catalog.empty()){message("Downloading UCS...");return;}
+    if(!side.ready){message("Loading UCS...");return;}
+    if(catalog.empty()){
+        message("No readable UCS list.\nChoose Requiem > UCS >\nDownload latest Universal Category List...");
+        return;
+    }
+    auto groups=ucs::filter(catalog,side.query,ucs_menu::language());
+    side.updating=true;
+    SendMessage(side.tree,WM_SETREDRAW,FALSE,0);
+    TreeView_DeleteAllItems(side.tree);
+    for(const auto& group:groups){
+        const auto& category=catalog[group.category];
+        if(auto root=insert(TVI_ROOT,{&category,nullptr},group.category)){
+            for(auto j:group.children)insert(root,{&category,&category.children[j]},j);
+            if(!side.query.empty())TreeView_Expand(side.tree,root,TVE_EXPAND);
+        }
+    }
+    SendMessage(side.tree,WM_SETREDRAW,TRUE,0);
+    if(auto first=TreeView_GetRoot(side.tree))TreeView_EnsureVisible(side.tree,first);
+    InvalidateRect(side.tree,nullptr,TRUE);
+    message(groups.empty()?"No matches":"");
+    side.populated=true;
+    side.updating=false;
+}
+void selectPage(bool open){
+    if(side.open==open)return;
+    side.open=open;
+    side.width=0;
+    relayout();
+    if(!open){
+        InvalidateRect(side.native,nullptr,TRUE);
+        SetFocus(side.native);
+        return;
+    }
+    if(!side.ready || catalog.empty()){
+        side.ready=false;
+        if(!pending.valid() && !downloading.valid()){
+            try{pending=std::async(std::launch::async,ucs::read,categoryList);}
+            catch(...){side.ready=true;}
+        }
+        populate();
+    }else if(!side.populated)populate();
+    else message(TreeView_GetRoot(side.tree)?"":"No matches");
+    SetFocus(side.edit);
+}
+void command(WPARAM w){
+    switch(LOWORD(w)){
+        case peekId:selectPage(false);break;
+        case ucsId:selectPage(true);break;
+        case clearId:
+#ifdef _WIN32
+            SetWindowTextW(side.edit,L"");
+#else
+            SetWindowText(side.edit,"");
+#endif
+            if(!side.query.empty())populate();
+            SetFocus(side.edit);
+            break;
+        case foldId:
+            side.updating=true;
+            for(auto root=TreeView_GetRoot(side.tree);root;root=TreeView_GetNextSibling(side.tree,root))
+                TreeView_Expand(side.tree,root,TVE_COLLAPSE);
+            side.updating=false;
+            break;
+        case editId:
+#ifdef _WIN32
+            if(HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS)watchEdit(HIWORD(w)==EN_SETFOCUS);
+#endif
+            if(HIWORD(w)==EN_CHANGE && side.open && query()!=side.query)populate();
+            break;
+    }
+}
+#ifdef _WIN32
+void drawSecondaryText(const NMCUSTOMDRAW& draw){
+    auto item=reinterpret_cast<HTREEITEM>(draw.dwItemSpec);
+    if(side.updating || !item)return;
+    auto row=entry(item);
+    auto text=row.secondary();
+    if(!text)return;
+    RECT rect{},client{};
+    if(!TreeView_GetItemRect(side.tree,item,&rect,TRUE))return;
+    if(TreeView_GetParent(side.tree,item))OffsetRect(&rect,-int(TreeView_GetIndent(side.tree)),0);
+    GetClientRect(side.tree,&client);
+    int gap=std::max(4,int(rect.bottom-rect.top)/3);
+    int edge=client.right-gap,available=edge-rect.left-gap;
+    if(available<gap*3)return;
+    auto label=audition::decode(text);
+    auto dc=draw.hdc;
+    int saved=SaveDC(dc);
+    SelectObject(dc,HFONT(SendMessage(side.tree,WM_GETFONT,0,0)));
+    SetBkMode(dc,TRANSPARENT);
+    SIZE size{};
+    GetTextExtentPoint32W(dc,label.c_str(),int(label.size()),&size);
+    int width=std::min(int(size.cx)+2,std::max(available/2,int(edge-rect.right)-gap));
+    RECT right{edge-width,rect.top,edge,rect.bottom};
+    if(rect.right>right.left-gap){
+        // Redraw only overlapping labels, retaining the selection background.
+        RECT clear{right.left-gap,rect.top,client.right,rect.bottom};
+        FillRect(dc,&clear,side.brush);
+        RECT left{rect.left+2,rect.top,clear.left,rect.bottom};
+        StretchBlt(dc,left.left,left.top,left.right-left.left,left.bottom-left.top,
+                   dc,rect.left+1,rect.top,1,rect.bottom-rect.top,SRCCOPY);
+        SetTextColor(dc,(draw.uItemState&CDIS_SELECTED)?GetSysColor(COLOR_HIGHLIGHTTEXT):side.fg);
+        DrawTextW(dc,audition::decode(row.primary().c_str()).c_str(),-1,&left,
+                  DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+    }
+    auto blend=[](int a,int b){return (a*7+b*3)/10;};
+    SetTextColor(dc,RGB(blend(GetRValue(side.fg),GetRValue(side.bg)),
+                        blend(GetGValue(side.fg),GetGValue(side.bg)),
+                        blend(GetBValue(side.fg),GetBValue(side.bg))));
+    DrawTextW(dc,label.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+    RestoreDC(dc,saved);
+}
+LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    // Match the one-level visual offset applied to subcategory labels.
+    if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP || msg==WM_LBUTTONDBLCLK){
+        TVHITTESTINFO hit{};
+        hit.pt={short(LOWORD(l)),short(HIWORD(l))};
+        auto item=TreeView_HitTest(h,&hit);
+        if(item && (hit.flags&TVHT_ONITEMRIGHT) && entry(item).secondary()){
+            // The translation or CatID belongs to the same native row.
+            RECT label{};
+            if(TreeView_GetItemRect(h,item,&label,TRUE)){
+                l=MAKELPARAM(label.left+1,hit.pt.y);
+                hit.flags=TVHT_ONITEMLABEL;
+            }
+        }else if(item && TreeView_GetParent(h,item)){
+            hit.pt.x+=TreeView_GetIndent(h);
+            l=MAKELPARAM(hit.pt.x,hit.pt.y);
+            item=TreeView_HitTest(h,&hit);
+        }
+        if(msg==WM_LBUTTONDOWN && item && (hit.flags&(TVHT_ONITEMLABEL|TVHT_ONITEMICON))){
+            auto result=DefSubclassProc(h,msg,w,l);
+            activate(item);
+            return result;
+        }
+    }
+    return DefSubclassProc(h,msg,w,l);
+}
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(msg==WM_COMMAND){command(w);return 0;}
+    if(msg==WM_NOTIFY && l){
+        auto hdr=reinterpret_cast<NMHDR*>(l);
+        if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED){
+            auto event=reinterpret_cast<NMTREEVIEW*>(l);
+            if(event->action==TVC_BYKEYBOARD)activate(event->itemNew.hItem);
+        }
+        if(hdr->hwndFrom==side.tree && hdr->code==NM_CUSTOMDRAW){
+            auto& draw=*reinterpret_cast<NMCUSTOMDRAW*>(l);
+            auto result=sizes::drawSidebar(draw,DefSubclassProc(h,msg,w,l));
+            if(draw.dwDrawStage==CDDS_ITEMPOSTPAINT)drawSecondaryText(draw);
+            return result;
+        }
+    }
+    if(msg==WM_ERASEBKGND && side.brush)return 1;
+    if(msg==WM_PAINT && side.brush){
+        PAINTSTRUCT ps{};
+        auto dc=BeginPaint(h,&ps);
+        RECT r{};GetClientRect(h,&r);
+        FillRect(dc,&r,side.brush);
+        frame(dc,r);
+        EndPaint(h,&ps);
+        return 0;
+    }
+    if((msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT) && side.brush){
+        SetBkColor(HDC(w),side.bg);
+        SetTextColor(HDC(w),side.fg);
+        return LRESULT(side.brush);
+    }
+    return DefSubclassProc(h,msg,w,l);
+}
+void theme(){
+    HWND selected=side.open?side.ucs:side.peek;
+    if(!(SendMessage(selected,BM_GETSTATE,0,0)&BST_PUSHED))
+        SendMessage(selected,BM_SETSTATE,TRUE,0);
+    auto bg=TreeView_GetBkColor(side.native),fg=TreeView_GetTextColor(side.native);
+    if(bg==CLR_NONE)bg=GetSysColor(COLOR_WINDOW);
+    if(fg==CLR_NONE)fg=GetSysColor(COLOR_WINDOWTEXT);
+    if(side.bg!=bg || side.fg!=fg){
+        side.bg=bg;side.fg=fg;
+        if(side.brush)DeleteObject(side.brush);
+        side.brush=CreateSolidBrush(bg);
+        TreeView_SetBkColor(side.tree,bg);
+        TreeView_SetTextColor(side.tree,fg);
+        TreeView_SetLineColor(side.tree,TreeView_GetLineColor(side.native));
+        auto name=GetGValue(bg)<128?L"DarkMode_Explorer":L"Explorer";
+        for(auto h:{side.peek,side.ucs,side.clear,side.fold,side.edit,side.tree})
+            SetWindowTheme(h,name,nullptr);
+        InvalidateRect(side.panel,nullptr,TRUE);
+    }
+}
+bool create(){
+    side.panel=CreateWindowExW(0,L"Static",L"",WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
+        0,0,0,0,side.owner,HMENU(INT_PTR(panelId)),nullptr,nullptr);
+    if(!side.panel || !SetWindowSubclass(side.panel,proc,1,0))return false;
+    auto child=[](int id,const wchar_t* type,const wchar_t* label,DWORD style){
+        auto h=CreateWindowExW(0,type,label,WS_CHILD|style,0,0,1,1,
+                               side.panel,HMENU(INT_PTR(id)),nullptr,nullptr);
+        auto font=SendMessage(GetDlgItem(side.owner,1015),WM_GETFONT,0,0);
+        SendMessage(h,WM_SETFONT,font?font:LRESULT(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
+        return h;
+    };
+    auto style=GetWindowLongPtr(side.native,GWL_STYLE);
+    if(!(style&WS_CLIPSIBLINGS)){
+        SetWindowLongPtr(side.native,GWL_STYLE,style|WS_CLIPSIBLINGS);
+        side.clipAdded=true;
+    }
+    constexpr auto tab=WS_TABSTOP|BS_PUSHBUTTON;
+    side.peek=child(peekId,L"Button",L"PeekTree",tab);
+    side.ucs=child(ucsId,L"Button",L"UCS",tab);
+    side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER);
+    side.clear=child(clearId,L"Button",L"Clear",WS_TABSTOP);
+    side.fold=child(foldId,L"Button",L"Fold",WS_TABSTOP);
+    side.message=child(messageId,L"Static",L"",SS_CENTER|SS_NOPREFIX);
+    side.tree=child(treeId,WC_TREEVIEWW,L"",TVS_HASBUTTONS|TVS_HASLINES|TVS_LINESATROOT|
+                    TVS_DISABLEDRAGDROP|TVS_SHOWSELALWAYS|WS_TABSTOP);
+    if(!side.tree || !SetWindowSubclass(side.tree,treeProc,1,0))return false;
+    TreeView_SetExtendedStyle(side.tree,TVS_EX_DOUBLEBUFFER,TVS_EX_DOUBLEBUFFER);
+    return side.peek && side.ucs && side.edit && side.clear && side.fold && side.tree && side.message;
+}
+#else
+LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
+    if(msg==WM_COMMAND){command(w);return 0;}
+    if(msg==WM_NOTIFY && l){
+        auto hdr=reinterpret_cast<NMHDR*>(l);
+        if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED)
+            activate(reinterpret_cast<NMTREEVIEW*>(l)->itemNew.hItem);
+    }
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps{};
+        auto dc=BeginPaint(h,&ps);
+        RECT r{};GetClientRect(h,&r);
+        SWELL_FillDialogBackground(dc,&r,0);
+        frame(dc,r);
+        EndPaint(h,&ps);
+        return 0;
+    }
+    return DefWindowProc(h,msg,w,l);
+}
+bool create(){
+    side.panel=SWELL_CreateDialog(nullptr,nullptr,side.owner,(DLGPROC)proc,0);
+    if(!side.panel)return false;
+    SetWindowLong(side.panel,GWL_ID,panelId);
+    SWELL_MakeSetCurParms(1,1,0,0,side.panel,false,false);
+    side.peek=SWELL_MakeButton(0,"PeekTree",peekId,0,0,90,24,0);
+    side.ucs=SWELL_MakeButton(0,"UCS",ucsId,90,0,90,24,0);
+    side.edit=SWELL_MakeEditField(editId,0,0,80,24,0);
+    side.clear=SWELL_MakeButton(0,"Clear",clearId,80,0,50,24,0);
+    side.fold=SWELL_MakeButton(0,"Fold",foldId,130,0,50,24,0);
+    side.message=SWELL_MakeLabel(0,"",messageId,0,25,180,60,0);
+    side.tree=SWELL_MakeControl("",treeId,"SysTreeView32",TVS_DISABLEDRAGDROP,0,25,180,160,0);
+    return side.peek && side.ucs && side.edit && side.clear && side.fold && side.tree && side.message;
+}
+#endif
+
+RECT bounds(HWND window){
+    RECT r{};
+    if(!window || !GetWindowRect(window,&r))return {};
+    POINT a{r.left,r.top},b{r.right,r.bottom};
+    ScreenToClient(side.owner,&a);ScreenToClient(side.owner,&b);
+    return {a.x,std::min(a.y,b.y),b.x,std::max(a.y,b.y)};
+}
+void layoutControls(int width,int height,int bar){
+    side.width=width;side.height=height;side.bar=bar;
+    int half=width/2;
+    int tabTop=height-bar-tabGap(bar);
+    place(side.peek,0,tabTop,half,bar);
+    place(side.ucs,half,tabTop,width-half,bar);
+    InvalidateRect(side.panel,nullptr,TRUE);
+    for(auto h:{side.peek,side.ucs})show(h,true);
+#ifdef _WIN32
+    SendMessage(side.peek,BM_SETSTATE,!side.open,0);
+    SendMessage(side.ucs,BM_SETSTATE,side.open,0);
+#else
+    EnableWindow(side.peek,side.open);
+    EnableWindow(side.ucs,!side.open);
+#endif
+    for(auto h:{side.edit,side.clear,side.fold})show(h,side.open);
+    if(!side.open){
+        show(side.tree,false);
+        show(side.message,false);
+        return;
+    }
+    int gap=std::max(2,bar/10);
+    int inner=width-2*gap;
+    int button=std::min(inner/3,bar*2);
+    place(side.edit,gap,gap,inner-2*button-2*gap,bar);
+    place(side.clear,width-2*button-2*gap,gap,button,bar);
+    place(side.fold,width-button-gap,gap,button,bar);
+    int top=bar+2*gap;
+    for(auto h:{side.tree,side.message})
+        place(h,1,top,width-2,height-tabSpace(bar)-top-1);
+}
+}
+#ifdef __linux__
+const char* secondaryText(HTREEITEM item,const char*& primary){
+    if(side.updating || !item)return nullptr;
+    auto row=entry(item);
+    if(!row.category)return nullptr;
+    primary=row.primary().c_str();
+    return row.secondary();
+}
+#endif
+bool columnsReady(){return ucs::columnsReady(config);}
+void displayChanged(bool languageChanged){
+    if(!side.ready || !side.populated || !side.tree)return;
+    if(!side.open){side.populated=false;return;}
+    if(languageChanged && !side.query.empty()){populate();return;}
+    auto rename=[](HTREEITEM item){
+        auto row=entry(item);
+        if(!row.category)return;
+        TVITEM data{};
+        data.mask=TVIF_HANDLE|TVIF_TEXT;
+        data.hItem=item;
+        auto name=displayName(row);
+#ifdef _WIN32
+        auto label=audition::decode(name.c_str());
+        data.pszText=label.data();
+#else
+        data.pszText=name.data();
+#endif
+        TreeView_SetItem(side.tree,&data);
+    };
+    side.updating=true;
+    SendMessage(side.tree,WM_SETREDRAW,FALSE,0);
+    for(auto root=TreeView_GetRoot(side.tree);root;root=TreeView_GetNextSibling(side.tree,root)){
+        rename(root);
+        for(auto sub=TreeView_GetChild(side.tree,root);sub;sub=TreeView_GetNextSibling(side.tree,sub))
+            rename(sub);
+    }
+    SendMessage(side.tree,WM_SETREDRAW,TRUE,0);
+    side.updating=false;
+    InvalidateRect(side.tree,nullptr,TRUE);
+}
+void init(reaper_plugin_info_t* info,const char* resourcePath){
+    ucs_menu::init(info);
+#ifndef _WIN32
+    if(info->Register("accelerator",&accelerator))host=info;
+#endif
+    auto getIni=reinterpret_cast<const char*(*)()>(info->GetFunc("get_ini_file"));
+    const char* ini=getIni?getIni():nullptr;
+    auto root=std::filesystem::u8path(resourcePath);
+    config=ini && *ini?std::filesystem::u8path(ini):root/"reaper.ini";
+    categoryList=root/"Requiem"/"Data"/ucs::filename;
+}
+namespace {
+int downloadPrompt(HWND explorer,const char* text,int flags=MB_OK){
+#ifdef _WIN32
+    return MessageBoxW(explorer,audition::decode(text).c_str(),L"Universal Category List",flags);
+#else
+    return MessageBox(explorer,text,"Universal Category List",flags);
+#endif
+}
+void finishDownload(HWND explorer){
+    // Let an earlier disk read finish before installing the new tree.
+    if(!downloading.valid() || pending.valid() ||
+       downloading.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    ucs::DownloadResult result;
+    try{result=downloading.get();}
+    catch(...){result.error="Could not update the Universal Category List.";}
+    if(!result.error){
+        catalog=std::move(result.catalog);
+        side.populated=false;
+    }
+    side.ready=true;
+    if(side.open && (!result.error || catalog.empty()))populate();
+    downloadPrompt(explorer,result.error?result.error:
+        "The Universal Category List is ready.\n\nSaved to Requiem/Data/_categorylist.csv.");
+}
+}
+void downloadList(HWND explorer){
+    if(downloading.valid()){
+        downloadPrompt(explorer,"A download is already in progress.");
+        return;
+    }
+    std::error_code ec;
+    bool replace=std::filesystem::exists(categoryList,ec);
+    if(ec){downloadPrompt(explorer,"Could not access Requiem/Data/_categorylist.csv.");return;}
+    if(replace && downloadPrompt(explorer,
+        "Requiem/Data/_categorylist.csv already exists.\n\nDownload the latest Universal Category List and replace this file?",
+        MB_YESNO)!=IDYES)return;
+    try{downloading=std::async(std::launch::async,ucs::download,categoryList,replace);}
+    catch(...){downloadPrompt(explorer,"Could not start the download.");return;}
+    if(side.open && catalog.empty())populate();
+}
+void checkColumns(HWND explorer){
+    ucs::checkColumns(explorer,config,search_tags::enabled());
+}
+void relayout(){
+    if(!side.panel || side.arranging || !IsWindow(side.native))return;
+    side.arranging=true;
+    auto r=bounds(side.native);
+    const int width=r.right-r.left;
+    int bottom=side.inset && r.bottom==side.inset?side.bottom:r.bottom;
+    auto search=bounds(GetDlgItem(side.owner,1015));
+    const int bar=std::max(20,int(search.bottom-search.top)+2);
+    bool visible=IsWindowVisible(side.native) && width>4 && bottom-r.top>=bar*2+tabSpace(bar);
+    // Keep the native tree alive behind the UCS page, so REAPER retains
+    // the shortcut selection and its own sidebar visibility and splitter.
+    side.bottom=bottom;
+    side.inset=visible?bottom-tabSpace(bar):0;
+    int edge=visible?side.inset:bottom;
+    if(edge!=r.bottom)place(side.native,r.left,r.top,width,edge-r.top);
+    if(visible){
+        int top=side.open?r.top:edge;
+        auto old=bounds(side.panel);
+        if(old.left!=r.left || old.top!=top || old.right!=r.right || old.bottom!=bottom)
+            SetWindowPos(side.panel,HWND_TOP,r.left,top,width,bottom-top,SWP_NOACTIVATE|SWP_NOCOPYBITS);
+        show(side.panel,true);
+        if(side.width!=width || side.height!=bottom-top || side.bar!=bar){
+            layoutControls(width,bottom-top,bar);
+#ifdef _WIN32
+            RedrawWindow(side.panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+#endif
+        }
+    }else show(side.panel,false);
+    side.arranging=false;
+}
+
+void update(HWND explorer){
+    auto tree=GetDlgItem(explorer,1000);
+    if(side.owner!=explorer || side.native!=tree)detach();
+    if(pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        try{catalog=pending.get();}catch(...){catalog.clear();}
+        side.ready=true;
+        if(side.open)populate();
+    }
+    finishDownload(explorer);
+    if(!tree)return;
+    if(!side.panel){
+        if(!IsWindowVisible(tree))return;
+        side.owner=explorer;
+        side.native=tree;
+        if(!create()){detach();return;}
+        sizes::setUcsTree(side.tree);
+    }
+#ifdef _WIN32
+    theme();
+#endif
+    relayout();
+    // SWELL only notifies on a changed selection. After removing a tag,
+    // allow another click on the same row to apply it again.
+    auto filtered=search_tags::filteringUcs();
+    if(side.filtered && !filtered && TreeView_GetSelection(side.tree)){
+#ifdef __APPLE__
+        deselectUcs(side.tree);
+#else
+        TreeView_SelectItem(side.tree,nullptr);
+#endif
+    }
+    side.filtered=filtered;
+}
+void detach(){
+    if(side.arranging || !side.owner)return;
+    side.arranging=true;
+#ifdef _WIN32
+    watchEdit(false);
+#endif
+    sizes::setUcsTree(nullptr);
+    if(side.panel && IsWindow(side.panel))DestroyWindow(side.panel);
+    if(side.inset && side.native && IsWindow(side.native)){
+        auto r=bounds(side.native);
+        if(r.bottom==side.inset)place(side.native,r.left,r.top,r.right-r.left,side.bottom-r.top);
+    }
+#ifdef _WIN32
+    if(side.clipAdded && IsWindow(side.native))
+        SetWindowLongPtr(side.native,GWL_STYLE,GetWindowLongPtr(side.native,GWL_STYLE)&~WS_CLIPSIBLINGS);
+    if(side.brush)DeleteObject(side.brush);
+#endif
+    side={};
+}
+void shutdown(){
+#ifndef _WIN32
+    if(host)host->Register("-accelerator",&accelerator);
+    host=nullptr;
+#endif
+    detach();
+    if(pending.valid())pending.wait();
+    if(downloading.valid())downloading.wait();
+}
+}

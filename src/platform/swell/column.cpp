@@ -2,6 +2,8 @@
 #include "preview_artwork.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
+#include "sidebar.hpp"
+#include "ucs_menu.hpp"
 #include "columns.hpp"
 #include "sizes.hpp"
 #include "preview_io.hpp"
@@ -174,6 +176,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
+    ucs_menu::append(h);
     add(h,"Show grid lines in file list",fileGridId);
     add(h,"Row height and text size...",sizesId);
     checks(h);
@@ -219,6 +222,7 @@ bool action(unsigned id) {
         checks(popup);repaint(true,false);return true;
     }
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
+    else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
     else if(id==sizesId){sizes::show(explorer);lastRows={};}
     else if(id==previewArtworkId){
         preview_artwork::enabled=!preview_artwork::enabled;
@@ -281,6 +285,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         auto result=next(h,msg,w,l);
         preview_artwork::relayout();
         search_tags::relayout();
+        sidebar::relayout();
         preview_path::relayout();
         return result;
     }
@@ -324,6 +329,10 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     }
     if(msg==WM_INITMENUPOPUP && w){
         auto menu=HMENU(w);
+        if(popup && (menu==ucs_menu::submenu(popup) || menu==ucs_menu::languageMenu(popup))){
+            ucs_menu::checks(popup);
+            return 0;
+        }
         if(popup && (menu==popup || menu==GetSubMenu(popup,gapMenuIndex) ||
                       menu==GetSubMenu(popup,minMenuIndex))){checks(popup);return 0;}
         auto result=next(h,msg,w,l);
@@ -403,6 +412,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    sidebar::detach();
     search_tags::detach();
     preview_path::detach();
     preview_artwork::detach();
@@ -468,6 +478,7 @@ void update(){
     if(anyColumn() && now-lastRows>120ms)refreshRows();
     refreshSource();
     search_tags::update(explorer);
+    sidebar::update(explorer);
     auto play=audition::cursor(explorer);
     bool changed=play.has_value()!=cursor.has_value() ||
         (play && cursor && (play->fraction!=cursor->fraction || play->path!=cursor->path));
@@ -554,6 +565,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
+    sidebar::init(info,path());
     search_tags::init(info,rows);
     preview_path::init(fn,rows);
     sizes::init(read,write);
@@ -574,5 +586,5 @@ bool initialize(reaper_plugin_info_t* info){
 void service(){
     try {update();}catch(...){paused=true;detach();}
 }
-void shutdown(){detach();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
+void shutdown(){detach();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
 }

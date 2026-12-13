@@ -63,6 +63,7 @@ struct Control {
         pixels=next;
     }
 } files,sidebar;
+HWND ucsTree{};
 HIMAGELIST originalIcons{},icons{};
 HFONT headerFont{},compact{};
 int iconHeight{};
@@ -124,8 +125,7 @@ struct Chevron {
 
 // TVGIPR_BUTTON includes the full hit area and parts of the native dotted
 // lines. Replace only the glyph in the middle, leaving the rest to Windows.
-void drawArrow(HDC dc,HTREEITEM item) {
-    auto tree=sidebar.hwnd;
+void drawArrow(HWND tree,HDC dc,HTREEITEM item) {
     TVITEMW node{};
     node.hItem=item;
     node.mask=TVIF_CHILDREN|TVIF_STATE;
@@ -135,6 +135,13 @@ void drawArrow(HDC dc,HTREEITEM item) {
     TVGETITEMPARTRECTINFO part{item,&button,TVGIPR_BUTTON};
     if(!SendMessageW(tree,TVM_GETITEMPARTRECT,0,LPARAM(&part)) || !RectVisible(dc,&button))return;
 
+    // The button rect is clipped at the viewport edge. Windows reuses those
+    // pixels when scrolling, so center the glyph on the full row even when
+    // only part of it is visible. The DC clips the actual drawing.
+    RECT row{};
+    if(!TreeView_GetItemRect(tree,item,&row,FALSE))return;
+    button.top=row.top;
+    button.bottom=row.bottom;
     const int w=button.right-button.left,h=button.bottom-button.top;
     auto bg=TreeView_GetBkColor(tree),fg=TreeView_GetTextColor(tree);
     if(bg==CLR_NONE)bg=GetSysColor(COLOR_WINDOW);
@@ -203,12 +210,30 @@ void setHeight(int height) {
 }
 }
 HFONT paintFont() { return compact?(files.custom?files.custom:files.original):nullptr; }
+void setUcsTree(HWND tree) {
+    ucsTree=tree;
+    if(!tree || !IsWindow(sidebar.hwnd))return;
+    auto font=SendMessage(sidebar.hwnd,WM_GETFONT,0,0);
+    if(SendMessage(tree,WM_GETFONT,0,0)!=font)SendMessage(tree,WM_SETFONT,font,FALSE);
+    auto indent=TreeView_GetIndent(sidebar.hwnd);
+    if(TreeView_GetIndent(tree)!=indent)TreeView_SetIndent(tree,indent);
+    InvalidateRect(tree,nullptr,TRUE);
+}
 LRESULT drawSidebar(const NMCUSTOMDRAW& draw,LRESULT result) {
-    if(!arrow.scale || draw.hdr.hwndFrom!=sidebar.hwnd)return result;
+    const auto tree=draw.hdr.hwndFrom;
+    if(tree!=ucsTree && (tree!=sidebar.hwnd || !arrow.scale))return result;
     if(draw.dwDrawStage==CDDS_PREPAINT)return result|CDRF_NOTIFYITEMDRAW;
-    if(draw.dwDrawStage==CDDS_ITEMPREPAINT)return result|CDRF_NOTIFYPOSTPAINT;
-    if(draw.dwDrawStage==CDDS_ITEMPOSTPAINT)
-        drawArrow(draw.hdc,reinterpret_cast<HTREEITEM>(draw.dwItemSpec));
+    if(draw.dwDrawStage!=CDDS_ITEMPREPAINT && draw.dwDrawStage!=CDDS_ITEMPOSTPAINT)return result;
+    auto item=reinterpret_cast<HTREEITEM>(draw.dwItemSpec);
+    // Move the native leaf by one level only while painting it. Keep
+    // the category's own disclosure button and root gutter unchanged.
+    bool leaf=tree==ucsTree && TreeView_GetParent(tree,item);
+    if(draw.dwDrawStage==CDDS_ITEMPREPAINT){
+        if(leaf)OffsetViewportOrgEx(draw.hdc,-int(TreeView_GetIndent(tree)),0,nullptr);
+        return result|CDRF_NOTIFYPOSTPAINT;
+    }
+    if(leaf)OffsetViewportOrgEx(draw.hdc,TreeView_GetIndent(tree),0,nullptr);
+    else if(arrow.scale)drawArrow(tree,draw.hdc,item);
     return result;
 }
 void apply(const Values& v) {
@@ -261,6 +286,7 @@ void apply(const Values& v) {
                 TreeView_SetIndent(sidebar.hwnd,indent);
         }
         InvalidateRect(sidebar.hwnd,nullptr,TRUE);
+        if(IsWindow(ucsTree))setUcsTree(ucsTree);
     }
 }
 void attach(HWND explorer,HWND list) {

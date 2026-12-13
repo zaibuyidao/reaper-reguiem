@@ -10,6 +10,33 @@ On macOS, undock Media Explorer and give it focus to see the menu at the top of 
 
 ## Sidebar
 
+### PeekTree and UCS
+
+The tabs at the bottom of the sidebar split its width equally. **PeekTree** opens by default and shows the original Media Explorer shortcuts. **UCS** lets you browse the Universal Category System and filter audio in the current database.
+
+1. Choose **Requiem → UCS → Download latest Universal Category List...**. Requiem uses the system `curl` client to download the [official multilingual workbook](https://www.dropbox.com/scl/fo/lw1i20cgsm4edsvj3awn1/AP_ZhzG3LlpfFLbX309FbOU?dl=1&e=1&preview=UCS+v8.2.1+Full+Translations.xlsx&rlkey=wa2onzo0difpew1nze6odztlp) in the background. On Linux, make sure `/usr/bin/curl` is available.
+2. If the list already exists, confirm replacement to update it. Requiem converts the workbook to UTF-8 CSV, verifies it before replacing the list, and removes the temporary download. Cancelling or failing to update leaves the existing list intact.
+3. Open **UCS**. The sidebar reads only `Requiem/Data/_categorylist.csv` under the REAPER resource directory and works offline. The tree starts collapsed. Expand a **Category** to see its **SubCategory** entries.
+
+The two levels share a text column. The arrow points right when collapsed and down when expanded. Both tabs use **Row height and text size → Tree arrow size**. On Windows, the UCS tree also uses the native dotted lines.
+
+Choose one of 21 languages under **Requiem → UCS → Language**. English is the default. The **UCS** menu always has one display mode selected.
+
+- **Show English and translations side by side** keeps English on the left and shows the selected translation on the right. When English is selected, each name appears once.
+- **Show CatID on the right** shows names in the selected language on the left and each subcategory’s CatID on the right. Categories have no CatID, so their right side stays blank.
+
+Requiem remembers the language and display mode separately. The default mode shows CatIDs. Changing either setting preserves the current database filter.
+
+Search the UCS tree in English or the selected language to filter both levels. A matching category shows all its children. A matching subcategory keeps its parent visible. **Clear** removes the search and restores the full list. **Fold** collapses all categories and keeps the search text.
+
+### UCS metadata and database filters
+
+1. Choose **Requiem → UCS → Check UCS metadata columns...**. Requiem checks the custom keys `IXML:USER:CATEGORY`, `IXML:USER:SUBCATEGORY` and `IXML:USER:CATID`. A check mark means all three keys are configured. Confirm to add only the missing columns. Existing columns keep their names and positions.
+2. In the database, select the audio files you want to filter and run **Re-read metadata from media**. This refreshes the database from existing tags in the files. Adding columns does not tag audio.
+3. Keep **Enable search tags and lock** and REAPER’s search in user-added metadata columns enabled. Click a subcategory name to filter by its CatID. Click a category name to include all its subcategories, even when the UCS search box hides some of them. The arrow only expands or collapses the category.
+
+The tag bar shows one **CatID** or **Category** tag. Selecting another entry replaces it. The main search box stays available for keywords. Click **×** on the tag to remove the UCS filter while retaining the path and keywords. **Clear** and **Fold** affect only the sidebar.
+
 ### My Computer (Windows)
 
 **Requiem → Show drives under My Computer** is on by default. Click **My Computer** to expand the drive list without changing the current folder. Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the label is unavailable, only the drive letter and root path appear.

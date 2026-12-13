@@ -1,5 +1,16 @@
 # Requiem 更新日志
 
+## 0.0.14
+
+- 修复数据库中不同文件夹的同名音频在隐藏路径时 **Waveform** 和 **Artwork** 两列留空的问题。Requiem 会结合时长和专辑信息区分同名文件。
+- 侧栏底部新增 **PeekTree** 和 **UCS** 两个分页，PeekTree 保留原有快捷方式。
+- 选择 **Requiem → UCS → Download latest Universal Category List...** 即可下载多语言分类表，保存为 `Requiem/Data/_categorylist.csv` 供离线使用。更新前会询问是否覆盖已有文件。**Clear** 清空搜索，**Fold** 折叠所有分类。
+- 两个分页共用 **Tree arrow size**（树形箭头大小）设置。
+- 点击 UCS 子分类或主分类可筛选当前数据库。CatID 或分类名称显示在标签栏中，搜索框仍可输入关键词。
+- **Requiem → UCS → Language** 提供 21 种语言，默认为英文。**Show English and translations side by side** 与 **Show CatID on the right** 二选一。选择后者时，左侧按所选语言显示名称，右侧显示子分类的 CatID。
+- **Requiem → UCS → Check UCS metadata columns...** 检查并询问是否补齐缺失的列。选中目标音频，执行 **Re-read metadata from media** 更新数据库。
+- 修复 UCS 搜索框退格键失效的问题，为分页按钮上下留白，并给 UCS 内容区域添加外框。
+
 ## 0.0.13
 
 - 搜索锁右侧新增 **Filter by database folder**（按数据库文件夹筛选）。悬停可展开子目录，点击任意文件夹（包括父目录）即可筛选数据库。**Pathname** 路径标签可与已有关键词同时生效。

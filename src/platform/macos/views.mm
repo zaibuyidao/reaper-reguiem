@@ -2,6 +2,17 @@
 #include "views.hpp"
 #include "columns.hpp"
 
+namespace media::sidebar {
+void deselectUcs(HWND tree){
+    [(NSOutlineView*)tree deselectAll:nil];
+}
+}
+namespace media::ucs {
+HWND metadataDialog(){
+    return (HWND)NSApp.modalWindow.contentView;
+}
+}
+
 void covers::paint(HDC,const Image& image,RECT r){
     auto data=CGDataProviderCreateWithData(nullptr,image.pixels.data(),image.pixels.size()*4,nullptr);
     auto space=CGColorSpaceCreateDeviceRGB();

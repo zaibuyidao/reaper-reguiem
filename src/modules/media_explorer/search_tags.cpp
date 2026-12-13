@@ -5,6 +5,8 @@
 #endif
 #include "search_tags.hpp"
 #include "search_filter.hpp"
+#include "ucs_reader.hpp"
+#include "preview_io.hpp"
 #include "search_lock.hpp"
 #include "rows.hpp"
 #include "folder_menu.hpp"
@@ -25,7 +27,7 @@ int (*theme)(const char*,int){};
 void (*tooltip)(const char*,int,int,bool){};
 HWND owner{},box{},panel{},button{},folderButton{},hot{};
 bool hasFolders{};
-std::wstring folderLocation;
+std::wstring scopeLocation;
 #ifdef _WIN32
 HWND edit{};
 const std::wstring* nativeQuery{};
@@ -35,7 +37,7 @@ bool locked{},tipVisible{},fresh{},selectAfterEnter{};
 Clock::time_point entered{};
 Filter active;
 std::wstring observed;
-bool applying{},restoreLeading{},commit{},editing{},arranging{},refreshFolder{};
+bool applying{},restoreLeading{},commit{},editing{},arranging{},refreshScope{};
 Clock::time_point changed{};
 int hovered=-1,pressed=-1;
 struct Tag {
@@ -62,6 +64,7 @@ void hover(int i){
 void refresh(){
     tags.clear();
     if(!active.path.empty())tags.push_back({L"Pathname: "+active.path});
+    if(!active.ucs.label.empty())tags.push_back({active.ucs.label});
     for(const auto& term:active.previous)tags.push_back({L"Search: "+term});
     if(!active.search.empty())tags.push_back({L"Search: "+active.search});
     hovered=pressed=-1;
@@ -88,7 +91,7 @@ void writeQuery(const std::wstring& query){
     SetWindowTextW(box,query.c_str());
     if(GetFocus()==box || IsChild(box,GetFocus())){
         auto pos=query.size();
-        if(folderLocation.empty() && locked && active.grouped() && pos>=2 && query.compare(pos-2,2,L" )")==0)pos-=2;
+        if(scopeLocation.empty() && locked && active.grouped() && pos>=2 && query.compare(pos-2,2,L" )")==0)pos-=2;
         SendMessage(box,CB_SETEDITSEL,0,MAKELPARAM(pos,pos));
     }
 #else
@@ -96,7 +99,7 @@ void writeQuery(const std::wstring& query){
 #endif
 }
 // REAPER reads the filter synchronously on CBN_EDITCHANGE. Keep a
-// folder chosen from a link or menu out of the editable keyword text.
+// database scope out of the editable keyword text.
 void submitQuery(const std::wstring& query,const std::wstring& visible){
     auto notify=[]{
         SendMessage(owner,WM_COMMAND,MAKEWPARAM(searchId,CBN_EDITCHANGE),LPARAM(box));
@@ -116,14 +119,15 @@ void submitQuery(const std::wstring& query,const std::wstring& visible){
 }
 // Keep REAPER responsible for matching files, search history and ordering.
 // Explicit tag actions must also work with "update only on Enter" enabled.
-void apply(Filter filter,bool force,bool fromFolder=false){
+void apply(Filter filter,bool force,bool fromDatabase=false){
     if(!box || applying)return;
     applying=true;
     bool different=active.path!=filter.path || active.search!=filter.search ||
-        active.previous!=filter.previous;
+        active.previous!=filter.previous || active.ucs.expression!=filter.ucs.expression ||
+        active.ucs.label!=filter.ucs.label;
     if(different && !force)reveal=true;
-    if(fromFolder)folderLocation=rows->location();
-    else if(active.path!=filter.path)folderLocation.clear();
+    if(fromDatabase)scopeLocation=rows->location();
+    else if(filter.ucs.expression.empty() && (filter.path.empty() || active.path!=filter.path))scopeLocation.clear();
     active=std::move(filter);
     leading(!active.path.empty());
     const auto query=active.query();
@@ -132,7 +136,7 @@ void apply(Filter filter,bool force,bool fromFolder=false){
     auto prefix=L"\""+active.path+L"\"";
     bool scoped=observed.compare(0,prefix.size(),prefix)==0 &&
         (observed.size()==prefix.size() || observed[prefix.size()]==L' ');
-    const bool tagOnly=!folderLocation.empty();
+    const bool tagOnly=!scopeLocation.empty();
     auto visible=tagOnly?active.prefix()+active.search:query;
     auto last=observed.find_last_not_of(L" \t");
     bool compose=locked && observed.substr(0,last+1)!=visible;
@@ -552,7 +556,7 @@ int key(MSG* msg,accelerator_register_t*){
         if(focus==box || (focus && GetParent(focus)==box)){
             submitted();
             selectAfterEnter=locked;
-            if(!folderLocation.empty()){
+            if(!scopeLocation.empty()){
                 editing=true;
 #ifdef _WIN32
                 if(SendMessage(box,CB_GETDROPPEDSTATE,0,0))return 0;
@@ -577,6 +581,7 @@ void listenForEnter(bool listen){
 }
 }
 bool enabled(){return featureEnabled;}
+bool filteringUcs(){return !active.ucs.expression.empty();}
 void toggleEnabled(HWND explorer){
     featureEnabled=!featureEnabled;
     if(saveSetting)saveSetting("Requiem",settingKey,featureEnabled?"1":"0",true);
@@ -588,7 +593,7 @@ void toggleEnabled(HWND explorer){
     // Remove the extension's scope and locked terms before handing control
     // back to REAPER. Leave an ordinary, unlocked keyword search intact.
     if(locked)apply({},true);
-    else if(!active.path.empty())apply({{},active.search},true);
+    else if(!active.path.empty() || !active.ucs.expression.empty())apply({{},active.search},true);
     detach();
 }
 void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
@@ -633,17 +638,18 @@ bool command(WPARAM command){
     if(!box || applying)return false;
     if(LOWORD(command)!=searchId){
         // Refresh rebuilds the native results from the visible keywords.
-        if(LOWORD(command)==40018 && !folderLocation.empty())refreshFolder=true;
+        if(LOWORD(command)==40018 && !scopeLocation.empty())refreshScope=true;
         return false;
     }
     if(HIWORD(command)==CBN_SELCHANGE){
         fresh=locked;
-        if(!folderLocation.empty())editing=true;
+        if(!scopeLocation.empty())editing=true;
         submitted();
     }
-    if(HIWORD(command)!=CBN_EDITCHANGE || active.path.empty())return false;
-    // Debounce the edit in update() and submit it with the folder once.
-    if(!folderLocation.empty())return folderLocation==rows->location();
+    if(HIWORD(command)!=CBN_EDITCHANGE)return false;
+    // Debounce the edit in update() and submit it with the database scope once.
+    if(!scopeLocation.empty())return scopeLocation==rows->location();
+    if(active.path.empty())return false;
     // Ctrl+A followed by typing replaces the entire native query. Supply
     // the path before REAPER searches, without committing an Enter-only edit.
     auto text=rows->search();
@@ -654,6 +660,30 @@ bool command(WPARAM command){
     writeQuery(Filter{active.path,text}.query());
     applying=false;
     return false;
+}
+void filterUcs(const ucs::Category& category,const ucs::SubCategory* child){
+    if(!featureEnabled || !panel || !rows->databaseFolders())return;
+    auto next=active;
+    auto& scope=next.ucs;
+    scope={};
+    auto append=[&](const ucs::SubCategory& sub){
+        if(!scope.expression.empty())scope.expression+=L" OR ";
+        // Match a complete indexed value. A CatID prefix in a file name
+        // alone is not evidence that REAPER has read the metadata.
+        scope.expression+=L"^"+audition::decode(sub.catId.c_str())+L"$";
+    };
+    if(child){
+        scope.label=L"CatID: "+audition::decode(child->catId.c_str());
+        append(*child);
+    }else{
+        scope.label=L"Category: "+audition::decode(category.name.c_str());
+        if(!category.uniquePrefix.empty())scope.compact=L"^"+audition::decode(category.uniquePrefix.c_str());
+        for(const auto& sub:category.children)append(sub);
+        if(category.children.size()>1)scope.expression=L"( "+scope.expression+L" )";
+    }
+    if(scope.expression.empty())return;
+    scroll=0;
+    apply(std::move(next),true,true);
 }
 void filterFolder(const std::wstring& folder){
     if(!featureEnabled)return;
@@ -699,16 +729,19 @@ void update(HWND explorer){
 #endif
     if(applying)return;
     auto query=rows->search();
-    if(!folderLocation.empty() && folderLocation!=rows->location()){
-        // Folder links and menu selections belong to a specific database.
-        folderLocation.clear();
-        if(query==observed)removeTag(0);
-        else {active.path.clear();refresh();}
+    if(!scopeLocation.empty() && scopeLocation!=rows->location()){
+        // Folder and UCS selections belong to a specific database.
+        scopeLocation.clear();
+        auto next=active;
+        next.path.clear();
+        next.ucs={};
+        if(query==observed)apply(std::move(next),true);
+        else {active=std::move(next);refresh();}
         query=rows->search();
     }
-    if(refreshFolder){
-        refreshFolder=false;
-        if(!folderLocation.empty() && query==observed && !editing)apply(active,true);
+    if(refreshScope){
+        refreshScope=false;
+        if(!scopeLocation.empty() && query==observed && !editing)apply(active,true);
     }
     auto now=Clock::now();
     bool enteredQuery=selectAfterEnter;
@@ -728,7 +761,7 @@ void update(HWND explorer){
 #ifdef _WIN32
     // Enter can reselect the same history entry without changing its text.
     // Reapply the folder if the native search ran on keywords alone.
-    if(commit && !folderLocation.empty() && SendMessage(box,CB_GETCURSEL,0,0)!=CB_ERR)
+    if(commit && !scopeLocation.empty() && SendMessage(box,CB_GETCURSEL,0,0)!=CB_ERR)
         editing=true;
 #endif
     if(!editing){commit=false;prepareNext();return;}
@@ -737,6 +770,7 @@ void update(HWND explorer){
     commit=false;
     if(!ready)return;
     auto next=parse(query);
+    next.ucs=active.ucs;
     if(next.path.empty() && !active.path.empty()){
         next.path=active.path;
         // Backspacing into the quoted path must not turn a partial path
@@ -761,7 +795,7 @@ void detach(){
     if(folderButton && IsWindow(folderButton))DestroyWindow(folderButton);
     folderButton=nullptr;
     hasFolders=false;
-    folderLocation.clear();
+    scopeLocation.clear();
     slots.restore();
     if(button && IsWindow(button))DestroyWindow(button);
     button=nullptr;
@@ -774,7 +808,7 @@ void detach(){
     box=owner=nullptr;
     active={};tags={};observed.clear();
     hovered=pressed=-1;
-    commit=editing=arranging=restoreLeading=refreshFolder=false;
+    commit=editing=arranging=restoreLeading=refreshScope=false;
 }
 void shutdown(){
     listenForEnter(false);

@@ -35,6 +35,7 @@ inline void init(const char* (*get)(const char*,const char*),decltype(persist) s
     }
 }
 void attach(HWND explorer,HWND list);
+void setUcsTree(HWND tree);
 void detach();
 void apply(const Values&);
 void show(HWND owner);

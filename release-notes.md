@@ -1,5 +1,16 @@
 # Requiem release notes
 
+## 0.0.14
+
+- Fixed missing **Waveform** and **Artwork** cells for same-name files in different database folders. When the path is hidden, Requiem uses the track length and album to distinguish them.
+- Added **PeekTree** and **UCS** tabs at the bottom of the sidebar. PeekTree keeps your original shortcuts.
+- **Requiem → UCS → Download latest Universal Category List...** downloads the multilingual list and saves it as `Requiem/Data/_categorylist.csv` for offline use. Updates require confirmation before replacing the file. **Clear** resets the search and **Fold** collapses the tree.
+- Both tabs share the **Tree arrow size** setting.
+- Click a UCS subcategory or category to filter the current database. The tag bar shows the CatID or category and keeps the search box free for keywords.
+- **Requiem → UCS → Language** offers 21 languages and defaults to English. Choose either **Show English and translations side by side** or **Show CatID on the right**. The latter keeps names in the selected language and displays each subcategory’s CatID.
+- **Requiem → UCS → Check UCS metadata columns...** offers to add missing columns. Select the target files and run **Re-read metadata from media** to refresh the database.
+- Fixed Backspace in the UCS search box, added space above and below the tabs and framed the UCS panel.
+
 ## 0.0.13
 
 - Added **Filter by database folder** beside the search lock. Hover to browse subfolders or click any folder, including a parent, to filter the database. The **Pathname** tag works alongside existing keywords.
