@@ -22,6 +22,7 @@ public:
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
     std::uint64_t indexVersion() const;
+    bool browsingDatabase();
     std::shared_ptr<const DatabaseFolder> databaseFolders();
     std::shared_ptr<const covers::Catalog> artworkCatalog() const;
     std::wstring path(int row,std::uint64_t* identity=nullptr) const;

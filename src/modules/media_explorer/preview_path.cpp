@@ -12,8 +12,9 @@
 namespace media::preview_path {
 namespace {
 constexpr int channelsId=1457;
+constexpr int filenameId=1014;
 requiem::RowResolver* rows{};
-HWND panel{};
+HWND panel{},hiddenFilename{};
 std::wstring file,origin;
 using Clock=std::chrono::steady_clock;
 struct Navigation {
@@ -29,6 +30,22 @@ std::vector<Folder> folders;
 RECT last{};
 bool dirty{};
 int hovered=-1;
+
+// Keep REAPER's label alive so it continues to receive filename updates.
+// Restore only a control that was visible before we hid it.
+void syncFilename(HWND explorer){
+    auto label=explorer?GetDlgItem(explorer,filenameId):nullptr;
+    if(hiddenFilename && hiddenFilename!=label){
+        auto old=hiddenFilename;
+        hiddenFilename=nullptr;
+        if(IsWindow(old) && GetDlgItem(GetParent(old),filenameId)==old)
+            ShowWindow(old,SW_SHOWNA);
+    }
+    if(label && IsWindowVisible(label)){
+        hiddenFilename=label;
+        ShowWindow(label,SW_HIDE);
+    }
+}
 
 void hover(int index){
     if(hovered==index)return;
@@ -365,7 +382,7 @@ void init([[maybe_unused]] void* (*fn)(const char*),requiem::RowResolver& resolv
     theme=reinterpret_cast<decltype(theme)>(fn("GetThemeColor"));
 #endif
 }
-void detach(){
+static void clearLinks(){
     auto old=panel;
     panel=nullptr;
     pending={};
@@ -375,6 +392,10 @@ void detach(){
     folders.clear();
     hovered=-1;
     last={};
+}
+void detach(){
+    clearLinks();
+    syncFilename(nullptr);
 }
 void relayout(){
     if(!panel)return;
@@ -414,8 +435,9 @@ void relayout(){
     InvalidateRect(panel,nullptr,TRUE);
 }
 void update(HWND explorer,const std::wstring& path){
+    syncFilename(explorer);
     if(!rows || path.empty()){
-        if(panel)detach();
+        if(panel)clearLinks();
         return;
     }
     if(!panel){

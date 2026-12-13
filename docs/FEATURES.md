@@ -81,7 +81,7 @@ The **Pathname** tag limits all keywords to one folder and its subfolders. The t
 
 ### Filter by database folder
 
-When **Enable search tags and lock** is on, a folder button appears to the right of the lock in databases that contain indexed file paths. Its space stays reserved when hidden.
+With **Enable search tags and lock** on, the folder button stays to the right of the lock. It shows a closed folder during regular browsing and an open folder in a database. The filter menu is available when the database contains indexed folder paths.
 
 Click **Filter by database folder** and hover over a folder to expand it. Click any folder, including a parent, to show indexed files in that folder and its subfolders. The selection replaces the **Pathname** tag and keeps your keywords. Click **×** on the tag to remove the filter. Leaving the database clears the folder selected from this menu.
 
@@ -116,7 +116,7 @@ Click the **Artwork** header or choose **Sort column → Artwork** to sort using
 
 ### File path
 
-**Requiem → Show preview file path** is on by default. It shows the current preview file’s full path to the right of **Channels**, aligned with the right edge of Media Explorer. Requiem remembers this setting across sessions.
+**Requiem → Show preview file path** is on by default. It shows the current preview file’s full path to the right of **Channels**, aligned with the right edge of Media Explorer, and hides the duplicate file name below the waveform. Turn it off to restore the file name. Requiem remembers this setting across sessions.
 
 The path uses a single text color with no underlines. Only the folder under the pointer changes color. Click any folder in the path to browse it. You can move between folders without interrupting playback or changing a paused position. The waveform and path stay with the current preview until you preview another file.
 

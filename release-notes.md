@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.17
+
+- **Show preview file path** now hides the duplicate file name below the waveform. Turn it off to restore the file name.
+- The folder button stays beside the search lock. It shows a closed folder during regular browsing and an open folder in databases.
+
 ## 0.0.16
 
 - The right sidebar now has **Metadata** and **Artwork** tabs. It opens on Metadata the first time and remembers your last tab.

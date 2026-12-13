@@ -27,7 +27,7 @@ requiem::RowResolver::ToggleState toggle{};
 int (*theme)(const char*,int){};
 void (*tooltip)(const char*,int,int,bool){};
 HWND owner{},box{},panel{},button{},folderButton{},hot{};
-bool hasFolders{};
+bool databaseMode{};
 std::wstring scopeLocation;
 #ifdef _WIN32
 HWND edit{};
@@ -229,7 +229,7 @@ struct Pane {
 } tree,list;
 
 // REAPER puts either the path combo or the search combo immediately after
-// Refresh. Reserve both slots even while the database button is hidden.
+// Refresh. Both icons keep the same slots when the location changes.
 struct NavigationSlots {
     HWND h{};
     int left{},shifted{},side{};
@@ -279,10 +279,8 @@ struct NavigationSlots {
                 x+=side+1;
             }
         }
-        if(button && bool(IsWindowVisible(button))!=show)ShowWindow(button,show?SW_SHOWNA:SW_HIDE);
-        bool visible=show && hasFolders;
-        if(folderButton && bool(IsWindowVisible(folderButton))!=visible)
-            ShowWindow(folderButton,visible?SW_SHOWNA:SW_HIDE);
+        for(auto control:{button,folderButton})
+            if(control && bool(IsWindowVisible(control))!=show)ShowWindow(control,show?SW_SHOWNA:SW_HIDE);
     }
 } slots;
 
@@ -466,7 +464,8 @@ void paint(HWND h,HDC dc){
     SetTextColor(dc,fg);
     if(h!=panel){
         navigation.colors(area.right,GetCapture()==h?2:hot==h?1:0,bg,fg);
-        auto glyph=h==folderButton?Icon::folder:locked?Icon::locked:Icon::unlocked;
+        auto glyph=h==folderButton ? (databaseMode?Icon::openFolder:Icon::folder)
+                                   : (locked?Icon::locked:Icon::unlocked);
         drawIcon(dc,area,glyph,fg,bg);
     }
     else if(!tags.empty())drawTags(dc,area,bg,fg);
@@ -525,7 +524,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
             POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
             if(was>=0 && PtInRect(&r,point)){
                 if(h==button)toggleLock();
-                else if(h==folderButton)openFolders();
+                else if(h==folderButton && databaseMode)openFolders();
             }
         }else if(was>=0 && was==hit(GET_X_LPARAM(l),GET_Y_LPARAM(l),true))removeTag(was);
         return 0;
@@ -762,13 +761,18 @@ void update(HWND explorer){
             edit=combo.hwndItem;
 #endif
     }
-    hasFolders=bool(rows->databaseFolders());
+    if(bool mode=rows->browsingDatabase(); mode!=databaseMode){
+        databaseMode=mode;
+        if(folderButton)InvalidateRect(folderButton,nullptr,FALSE);
+        if(hot==folderButton)highlight(nullptr);
+    }
     relayout();
     if(hot){
         POINT p{};GetCursorPos(&p);
         if(WindowFromPoint(p)!=hot)highlight(nullptr);
         else if(tooltip && !tipVisible && Clock::now()-entered>std::chrono::milliseconds(450)){
-            tooltip(hot==folderButton?"Filter by database folder":"Search within current results",p.x+12,p.y+16,true);
+            auto folderTip=databaseMode?"Filter by database folder":"Folder filtering is available in databases";
+            tooltip(hot==folderButton?folderTip:"Search within current results",p.x+12,p.y+16,true);
             tipVisible=true;
         }
     }
@@ -848,7 +852,7 @@ void detach(){
     highlight(nullptr);
     if(folderButton && IsWindow(folderButton))DestroyWindow(folderButton);
     folderButton=nullptr;
-    hasFolders=false;
+    databaseMode=false;
     scopeLocation.clear();
     slots.restore();
     if(button && IsWindow(button))DestroyWindow(button);

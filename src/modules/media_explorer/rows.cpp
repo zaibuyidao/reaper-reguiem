@@ -305,6 +305,7 @@ struct RowResolver::Impl {
     bool reading{};
     int recursive{-1},leading{-1};
     std::atomic<std::uint64_t> revision{0};
+    std::atomic<bool> database{false};
     std::mutex mutex;
     std::condition_variable changed;
     bool stopping=false;
@@ -325,6 +326,7 @@ struct RowResolver::Impl {
     void request() {
         {std::lock_guard lock(mutex);
          ++revision; wantResource=resource; wantLocation=absolute(std::wstring_view(location)) ? L"" : location;
+         database=equal(std::wstring_view(wantLocation).substr(0,4),L"DB: ");
          ready.reset(); ++published; active.reset();}
         changed.notify_one();
     }
@@ -376,7 +378,15 @@ struct RowResolver::Impl {
                 auto size=file.empty()?0:fs::file_size(file,ec);
                 if (!moved && file==lastFile && mtime==stamp && size==bytes) continue;
                 // Do not serve a pre-refresh snapshot while a modified database is being re-read.
-                {std::lock_guard guard(mutex); if(current==revision){ready.reset();++published;}}
+                {
+                    std::lock_guard guard(mutex);
+                    if(current!=revision)continue;
+                    // Custom shortcut labels may lack the DB prefix. Publish
+                    // the mode before reading any rows, even for an empty DB.
+                    database=!file.empty();
+                    ready.reset();
+                    ++published;
+                }
                 auto result=file.empty()?nullptr:readIndex(file,[&]{return current!=revision;});
                 if (!file.empty() && (fs::last_write_time(file,ec)!=mtime || ec || fs::file_size(file,ec)!=size || ec)) continue;
                 std::lock_guard guard(mutex);
@@ -434,6 +444,11 @@ bool RowResolver::refresh() {
     return changed;
 }
 std::uint64_t RowResolver::indexVersion() const {return impl_?impl_->consumed:0;}
+bool RowResolver::browsingDatabase(){
+    if(!impl_)return false;
+    impl_->refreshIndex(location());
+    return impl_->database;
+}
 std::shared_ptr<const DatabaseFolder> RowResolver::databaseFolders(){
     // The file columns may both be hidden, so no row scan is guaranteed.
     if(!impl_)return {};

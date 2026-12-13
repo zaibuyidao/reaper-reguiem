@@ -72,7 +72,21 @@ inline bool folderPixel(double x,double y){
     double dy=std::max({0.,top+1.5-y,y-15.5});
     return dx*dx+dy*dy<=2.25;
 }
-enum class Icon { unlocked,locked,folder };
+inline bool openFolderPixel(double x,double y){
+    // A clear gap separates the tab from the sloping front at toolbar size.
+    if(x>=1. && x<=16. && y<=8.5){
+        double dx=std::max(0.,std::abs(x-8.5)-6.);
+        double top=std::clamp(x-3.,4.,6.);
+        double dy=std::max(0.,top+1.5-y);
+        if(dx*dx+dy*dy<=2.25)return true;
+    }
+    if(x>=1. && x<4. && y>8.5 && y<16.5-2.*x)return true;
+    // Shear a rounded rectangle to form the open cover.
+    double dx=std::max(0.,std::abs(x+.5*(y-13.5)-10.5)-6.25);
+    double dy=std::max(0.,std::abs(y-13.5)-2.5);
+    return dx*dx+dy*dy<=1.;
+}
+enum class Icon { unlocked,locked,folder,openFolder,count };
 inline void drawIcon(HDC dc,RECT area,Icon glyph,int ink,int background){
     int side=std::min(int(area.right),int(area.bottom));
     if(side<1)return;
@@ -83,7 +97,7 @@ inline void drawIcon(HDC dc,RECT area,Icon glyph,int ink,int background){
     int size=side;
 #endif
     struct Cache { covers::Image image;int ink{},bg{}; };
-    static Cache cache[3];
+    static Cache cache[int(Icon::count)];
     auto& entry=cache[int(glyph)];
     auto& icon=entry.image;
     if(icon.w!=size || ink!=entry.ink || background!=entry.bg){
@@ -99,7 +113,9 @@ inline void drawIcon(HDC dc,RECT area,Icon glyph,int ink,int background){
             unsigned hits=0;
             for(int j=0;j<samples;++j)for(int i=0;i<samples;++i){
                 double px=(x*samples+i+.5)*step,py=(y*samples+j+.5)*step;
-                hits+=glyph==Icon::folder?folderPixel(px,py):lockPixel(px,py,glyph==Icon::locked);
+                if(glyph==Icon::folder)hits+=folderPixel(px,py);
+                else if(glyph==Icon::openFolder)hits+=openFolderPixel(px,py);
+                else hits+=lockPixel(px,py,glyph==Icon::locked);
             }
             auto blend=[=](unsigned fg,unsigned bg){return (fg*hits+bg*(n-hits)+n/2)/n;};
             icon.pixels[y*size+x]=0xff000000u|(blend(GetRValue(ink),GetRValue(background))<<16)|
