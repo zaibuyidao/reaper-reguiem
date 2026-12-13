@@ -10,6 +10,7 @@
 namespace media::overview {
 namespace {
 constexpr int bins=360;
+constexpr double halfWidth=.65; // shared by the baseline and playback hand
 void (*formatLength)(double,char*,int,double,int){};
 int (*theme)(const char*,int){};
 struct State {
@@ -18,7 +19,7 @@ struct State {
     bool reversed{};
     audition::Timing time;
     std::array<double,bins> levels{};
-    covers::Image ring;
+    covers::Image ring,frame;
     int paper{-1};
 } state;
 
@@ -38,6 +39,23 @@ uint32_t mix(uint32_t a,uint32_t b,double amount){
     auto channel=[&](unsigned mask){return (((a&mask)*(256-n)+(b&mask)*n)>>8)&mask;};
     return 0xff000000u|channel(0xff00ff)|channel(0xff00);
 }
+double strokeCoverage(double distance){
+    return std::clamp(halfWidth+.5-distance,0.,1.);
+}
+// Integrate coverage, not amplitudes. A pixel can straddle several angular
+// bins, especially in a short preview. Keep even one-bin transients visible.
+double waveCoverage(double t,double radius,double distance,double scale){
+    const double span=bins/(turn*radius);
+    const double first=t*bins-span*.5,last=first+span;
+    double sum=0;
+    for(int i=int(std::floor(first));i<last;++i){
+        const double width=std::min(last,i+1.)-std::max(first,double(i));
+        const double extent=state.levels[(i+bins)%bins]*scale;
+        const double radial=std::clamp(std::min(2*extent,extent+.5-distance),0.,1.);
+        sum+=width*radial;
+    }
+    return sum/span;
+}
 // Cache the polar projection. A transport tick only moves the hand and updates text.
 void project(int radius,int paper,bool dark){
     auto& ring=state.ring;
@@ -49,17 +67,49 @@ void project(int radius,int paper,bool dark){
     ring.opaque=true;
 #endif
     ring.pixels.resize(size*size);
-    uint32_t bg=(GetRValue(paper)<<16)|(GetGValue(paper)<<8)|GetBValue(paper);
-    uint32_t green=dark?0x48e687:0x00804a;
+    const uint32_t bg=0xff000000u|(GetRValue(paper)<<16)|(GetGValue(paper)<<8)|GetBValue(paper);
+    const uint32_t green=dark?0x48e687:0x00804a;
+    const uint32_t baseline=dark?0x7899b9:0x496b90;
+    const auto mutedGreen=mix(bg,green,.36),mutedLine=mix(bg,baseline,.55);
+    // Align the four extrema to pixel centers so the long, almost horizontal
+    // or vertical sections never split evenly across two faint rows.
+    const double center=std::round(.73*radius),scale=.22*radius;
     for(int y=-radius;y<=radius;++y)for(int x=-radius;x<=radius;++x){
-        double t=position(x,y);
-        double level=state.levels[std::min(bins-1,int(t*bins))];
-        double d=std::abs(std::hypot(x,y)-.73*radius);
-        bool selected=t>=state.time.in && t<=state.time.out;
-        auto ink=selected?green:mix(bg,green,.36);
-        auto color=mix(bg,ink,.42*std::clamp(1.2-d,0.,1.));
-        ring.pixels[(y+radius)*size+x+radius]=mix(color,ink,level*.22*radius+.5-d);
+        auto& pixel=ring.pixels[(y+radius)*size+x+radius];
+        const double r=std::sqrt(double(x*x+y*y)),d=std::abs(r-center);
+        if(d>=scale+.5){pixel=bg;continue;}
+        const double t=position(x,y);
+        const bool selected=t>=state.time.in && t<=state.time.out;
+        const auto line=mix(bg,selected?baseline:mutedLine,strokeCoverage(d));
+        pixel=mix(line,selected?green:mutedGreen,waveCoverage(t,r,d,scale));
     }
+}
+// Keep the axis and tip at subpixel precision. Only the bounds of the
+// raster loop are rounded, so a shallow slope never snaps to a pixel row.
+const covers::Image& withHand(int radius,double fraction,bool dark){
+    auto& frame=state.frame;
+    frame=state.ring;
+    const uint32_t ink=dark?0xe6fff4:0x11382d;
+    const double angle=turn*fraction,dx=std::sin(angle),dy=-std::cos(angle);
+    constexpr double dotRadius=1.6;
+    const double length=radius-halfWidth;
+    const int pad=int(std::ceil(dotRadius+.5));
+    auto limit=[&](double component){
+        return std::clamp(int(std::ceil(component*length+halfWidth+.5)),pad,radius);
+    };
+    const int left=-limit(-dx),right=limit(dx),top=-limit(-dy),bottom=limit(dy);
+    for(int y=top;y<=bottom;++y)for(int x=left;x<=right;++x){
+        // Blend the hand and solid center dot once, including their overlap.
+        const double along=std::clamp(x*dx+y*dy,0.,length);
+        const double u=x-along*dx,v=y-along*dy;
+        double coverage=strokeCoverage(std::sqrt(u*u+v*v));
+        if(std::abs(x)<=pad && std::abs(y)<=pad)
+            coverage=std::max(coverage,dotRadius+.5-std::sqrt(double(x*x+y*y)));
+        if(coverage<=0)continue;
+        auto& pixel=frame.pixels[(y+radius)*frame.w+x+radius];
+        pixel=mix(pixel,ink,coverage);
+    }
+    return frame;
 }
 void stamp(char* buf,int size,double seconds){
     if(formatLength){
@@ -113,19 +163,7 @@ void render(HWND panel,HDC dc,RECT r){
     if(g.radius<4)return;
     project(g.radius,bg,dark);
     RECT dest{g.x-g.radius,g.y-g.radius,g.x+g.radius+1,g.y+g.radius+1};
-    covers::paint(dc,state.ring,dest);
-    auto pointer=dark?RGB(230,255,244):RGB(17,56,45);
-    auto pen=CreatePen(PS_SOLID,1,pointer);
-    auto prev=SelectObject(dc,pen);
-    double angle=turn*t.fraction;
-    MoveToEx(dc,g.x,g.y,nullptr);
-    LineTo(dc,g.x+int(std::lround(std::sin(angle)*g.radius)),g.y-int(std::lround(std::cos(angle)*g.radius)));
-    SelectObject(dc,prev);
-    DeleteObject(pen);
-    RECT center{g.x-1,g.y-1,g.x+2,g.y+2};
-    brush=CreateSolidBrush(pointer);
-    FillRect(dc,&center,brush);
-    DeleteObject(brush);
+    covers::paint(dc,withHand(g.radius,t.fraction,dark),dest);
 }
 }
 void init(void* (*get)(const char*)){

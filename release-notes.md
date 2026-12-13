@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.21
+
+- Smoothed the radar overview’s playback hand to reduce jagged edges and jitter as it rotates around a small, solid dot.
+- The radar’s blue-gray baseline now uses the same anti-aliasing as the playback hand. Smoother waveform edges keep brief peaks visible even in a small preview.
+
 ## 0.0.20
 
 - Added an optional radar overview beside the preview waveform. Click the ring to seek and see the current time, selection boundaries, and duration above it. Choose either the radar or preview artwork.
