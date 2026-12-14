@@ -9,6 +9,7 @@
 #include "metadata_panel.hpp"
 #include "artwork.hpp"
 #include "artwork_index.hpp"
+#include "artwork_menu.hpp"
 #include "rows.hpp"
 #include "preview_io.hpp"
 #include "search_filter.hpp"
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 
 namespace media::right_sidebar {
 namespace {
@@ -57,7 +59,17 @@ covers::Key orderKey([[maybe_unused]] HWND list){
     return 0;
 }
 
+// Session decisions belong to the database, not to a particular window,
+// filter, tab or shortcut label. Closing Media Explorer must not forget Later.
+std::unordered_set<covers::Key> prompted;
+constexpr int buildId=pagesId+1,footerHeight=24;
 struct Gallery : Viewport {
+    std::filesystem::path pending;
+    bool needsConsent{},updating{};
+    int processed{};
+    std::string status;
+    Clock::time_point promptAfter{},nextProgress{};
+
     std::vector<covers::Track> paths;
     std::vector<covers::Picture> tiles;
     std::vector<covers::Track> visible;
@@ -80,6 +92,10 @@ struct Gallery : Viewport {
     void reset(bool keep=false){
         covers::resetGallery();
         plan.reset();
+        pending.clear();
+        needsConsent=updating=false;
+        processed=0;
+        nextProgress={};
         waiting=restoring=needsIndex=done=false;
         replacing=keep;
         staged.clear();
@@ -119,8 +135,12 @@ struct Gallery : Viewport {
                 query=std::move(filter);
                 view={db,key,sample,n};
                 refreshId=generation;
-                restoring=db.scope && query.empty() && n && sample;
-                if(restoring)covers::restoreGallery(view);
+                restoring=db.scope!=0;
+                if(restoring){
+                    auto request=view;
+                    if(!query.empty() || !n)request.sample=0;
+                    covers::restoreGallery(request);
+                }
                 needsIndex=true;
             }
             invalid=false;
@@ -132,6 +152,8 @@ struct Gallery : Viewport {
             auto saved=covers::takeRestoredGallery();
             if(!saved)return changed;
             restoring=false;
+            needsConsent=saved->needsConsent;
+            updating=saved->updating && query.empty();
             if(saved->exact || !saved->paths.empty()){
                 paths=std::move(saved->paths);
                 catalog.reset();
@@ -140,6 +162,29 @@ struct Gallery : Viewport {
             }
             if(saved->exact){done=true;return true;}
             if(changed)return true; // Queue visible thumbnails before reconciling the file order.
+        }
+        if(needsConsent){
+            // Do not enqueue even a single media read for a new database
+            // until the user opts in. Folder browsing is unaffected.
+            auto current=rows.artworkCatalog();
+            if(!current || current->scope!=view.database.scope || !current->size())return changed;
+            if(pending.empty()){
+                pending=current->sourceFile;
+                promptAfter=now+std::chrono::milliseconds(300);
+            }
+            if(!covers::indexing(current->scope)){
+                // A cancelled scan never published a gallery. Keep the
+                // file records for a retry but remove the unfinished grid.
+                if(!paths.empty() && refreshId==covers::indexGeneration(current->scope)){
+                    paths.clear();
+                    return true;
+                }
+            }else if(query.empty()){
+                auto batch=covers::indexPreview(current->scope,paths.size());
+                for(auto& t:batch)paths.push_back({audition::decode(t.path.c_str()),t.id,t.art});
+                if(!batch.empty())return true;
+            }
+            return changed;
         }
         if(needsIndex){
             if(covers::indexing(view.database.scope))return changed;
@@ -181,7 +226,7 @@ struct Gallery : Viewport {
             }while(next<end && Clock::now()<until);
             covers::scanGallery(std::move(batch),next==count);
         }
-        auto results=covers::takeGallery(done);
+        auto results=covers::takeGallery(done,processed);
         auto& destination=replacing?staged:paths;
         for(auto& path:results)destination.push_back(std::move(path));
         if(replacing){
@@ -213,6 +258,7 @@ struct Gallery : Viewport {
         RECT r{};
         GetClientRect(panel,&r);
         size(panel);
+        if(!status.empty())height=std::max(1,height-footerHeight);
         int cols=std::max(1,(width-gap)/pitch);
         if(cols!=columns){
             // Keep the first visible cover in view as the grid reflows.
@@ -306,8 +352,9 @@ RECT Viewport::thumb() const {
 namespace {
 
 struct Pane {
-    HWND owner{},list{},panel{},split{},tabs{},pages{};
+    HWND owner{},list{},panel{},split{},tabs{},pages{},build{};
     int right{},inset{},anchor{},bg=-1,fg=-1,back=-1;
+    int buttonAreaW{},buttonAreaH{};
     bool arranging{},dragging{};
     std::wstring pressed;
 #ifndef _WIN32
@@ -472,6 +519,23 @@ int mix(int weight){
                channel(GetGValue(pane.bg),GetGValue(pane.fg)),
                channel(GetBValue(pane.bg),GetBValue(pane.fg)));
 }
+void paintProgress(HDC dc,RECT area){
+    RECT bar{frame,std::max(frame,int(area.bottom)-frame-footerHeight),area.right-frame,area.bottom-frame};
+    fill(dc,bar,pane.bg);
+    fill(dc,{bar.left,bar.top,bar.right,bar.top+1},mix(13));
+    bar.left+=gap;bar.right-=gap;
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,pane.fg);
+    int flags=DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX;
+#ifdef _WIN32
+    auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
+    auto old=SelectObject(dc,font?HFONT(font):GetStockObject(DEFAULT_GUI_FONT));
+    DrawTextA(dc,gallery.status.c_str(),-1,&bar,flags);
+    if(old)SelectObject(dc,old);
+#else
+    DrawText(dc,gallery.status.c_str(),-1,&bar,flags);
+#endif
+}
 void paint(HWND h,HDC dc,RECT area){
     if(h==pane.split){
         fill(dc,area,pane.back);
@@ -499,6 +563,7 @@ void paint(HWND h,HDC dc,RECT area){
         covers::paint(dc,*image,dest);
 #endif
     }
+    if(!showMetadata && !gallery.status.empty())paintProgress(dc,area);
     fill(dc,{0,0,area.right,1},line);
     fill(dc,{0,0,1,area.bottom},line);
     fill(dc,{area.right-1,0,area.right,area.bottom},line);
@@ -524,6 +589,7 @@ void resizePage(){
 void switchPage(bool next){
     if(showMetadata==next)return;
     showMetadata=next;
+    if(pane.build)ShowWindow(pane.build,SW_HIDE);
     if(save)save("Requiem",pageKey,next?"1":"0",true);
     if(next)gallery.activate(false);
     else metadata.hide();
@@ -575,6 +641,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 #else
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
+    if(h==pane.panel && msg==WM_COMMAND && LOWORD(w)==buildId && !showMetadata && !gallery.pending.empty()){
+        ShowWindow(pane.build,SW_HIDE);
+        artwork_menu::buildIndex(pane.owner,gallery.pending);
+        return 0;
+    }
     if(h==pane.tabs && msg==WM_NOTIFY && sidebar_tabs::changed(pane.pages,l)){
         switchPage(TabCtrl_GetCurSel(pane.pages)==0);
         return 0;
@@ -698,7 +769,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 HWND create(int id){
 #ifdef _WIN32
     auto style=WS_CHILD|SS_NOTIFY|WS_CLIPSIBLINGS;
-    if(id==panelId)style|=WS_VSCROLL;
+    if(id==panelId)style|=WS_VSCROLL|WS_CLIPCHILDREN;
     if(id==tabId)style|=WS_CLIPCHILDREN;
     auto h=CreateWindowExW(0,L"Static",L"",style,0,0,0,0,pane.owner,HMENU(INT_PTR(id)),nullptr,nullptr);
     if(h && !SetWindowSubclass(h,proc,1,0)){DestroyWindow(h);return nullptr;}
@@ -707,6 +778,79 @@ HWND create(int id){
     if(h)SetWindowLong(h,GWL_ID,id);
 #endif
     return h;
+}
+void buildButton(bool visible){
+    if(!visible){
+        if(pane.build && IsWindowVisible(pane.build))ShowWindow(pane.build,SW_HIDE);
+        return;
+    }
+    if(!pane.build){
+#ifdef _WIN32
+        pane.build=CreateWindowExW(0,L"Button",L"Build index",WS_CHILD|WS_TABSTOP|BS_PUSHBUTTON,
+            0,0,0,0,pane.panel,HMENU(INT_PTR(buildId)),nullptr,nullptr);
+        SendMessage(pane.build,WM_SETFONT,SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0),FALSE);
+#else
+        SWELL_MakeSetCurParms(1,1,0,0,pane.panel,false,false);
+        pane.build=SWELL_MakeButton(0,"Build index",buildId,0,0,104,25,0);
+#endif
+    }
+    RECT r{};
+    GetClientRect(pane.panel,&r);
+    if(!pane.build)return;
+    if(r.right!=pane.buttonAreaW || r.bottom!=pane.buttonAreaH){
+        pane.buttonAreaW=r.right;
+        pane.buttonAreaH=r.bottom;
+        int width=std::clamp(int(r.right)-10,1,110);
+        SetWindowPos(pane.build,nullptr,(r.right-width)/2,std::max(1,int(r.bottom-26)/2),
+                     width,26,SWP_NOACTIVATE|SWP_NOZORDER);
+    }
+    if(!IsWindowVisible(pane.build))ShowWindow(pane.build,SW_SHOWNA);
+}
+std::string progressText(int position,int total,bool paused){
+    std::string text=paused?"Paused":"Indexing artwork...";
+    if(total<=0)return text;
+    auto number=[](int n){
+        auto value=std::to_string(n);
+        for(int i=int(value.size())-3;i>0;i-=3)value.insert(i,",");
+        return value;
+    };
+    int tenth=int(1000LL*std::min(position,total)/total);
+    auto percent=std::to_string(tenth/10)+"."+std::to_string(tenth%10)+"%";
+    if(gallery.width<155)return (paused?"Paused ":"Indexing ")+percent;
+    if(gallery.width<300)return text+" "+percent;
+    return text+" "+number(position)+" / "+number(total)+" ("+percent+")";
+}
+bool indexControls(){
+    auto now=Clock::now();
+    if(now<gallery.nextProgress)return false;
+    gallery.nextProgress=now+std::chrono::milliseconds(100);
+    auto scope=gallery.view.database.scope;
+    bool busy=covers::indexing(scope);
+    auto job=covers::indexProgress();
+    bool pending=!gallery.pending.empty() && gallery.refreshId==covers::indexGeneration(scope);
+    if(pending && busy)prompted.insert(scope);
+    bool offer=pending && !job.active;
+    if(offer && !prompted.count(scope) && now>=gallery.promptAfter){
+        prompted.insert(scope);
+        auto owner=pane.owner;
+        auto file=gallery.pending;
+        bool build=artwork_menu::confirmIndex(owner);
+        if(pane.owner!=owner || gallery.pending!=file || !gallery.active)return false;
+        if(build && !covers::indexProgress().active){
+            artwork_menu::buildIndex(owner,file);
+            offer=false;
+        }
+    }
+    buildButton(offer && prompted.count(scope));
+    std::string status;
+    if(busy)status=progressText(job.processed,job.files,job.paused);
+    else if(pending && job.active)status="Waiting for indexing...";
+    else if(gallery.updating && !gallery.done)status=progressText(gallery.processed,gallery.count,false);
+    if(status==gallery.status)return false;
+    bool resize=status.empty()!=gallery.status.empty();
+    gallery.status=std::move(status);
+    InvalidateRect(pane.panel,nullptr,FALSE);
+    return resize;
 }
 bool createTabs(){
     pane.tabs=create(tabId);
@@ -846,7 +990,10 @@ void update(HWND owner,HWND list,requiem::RowResolver& rows){
     gallery.activate(visible && !showMetadata);
     if(visible && showMetadata)metadata.update(pane.panel,list,rows);
     if(!gallery.active)return;
-    if(gallery.scan(list,rows))gallery.geometry(pane.panel,true);
+    bool changed=gallery.scan(list,rows);
+    bool resize=indexControls();
+    if(!pane.panel || !gallery.active)return;
+    if(resize || changed)gallery.geometry(pane.panel,!resize);
     else if(gallery.refresh())InvalidateRect(pane.panel,nullptr,FALSE);
 }
 void detach(){

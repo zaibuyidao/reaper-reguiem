@@ -14,7 +14,8 @@ void configureIndex(std::filesystem::path root,std::filesystem::path config,
 void shutdownIndex();
 bool indexing(Key scope);
 Key indexGeneration(Key scope);
-void startIndex(bool rebuild);
+void startIndex(bool rebuild,std::filesystem::path single={});
+std::vector<CoverRef> indexPreview(Key scope,size_t offset);
 void pauseIndex(bool pause);
 void cancelIndex();
 Progress indexProgress();

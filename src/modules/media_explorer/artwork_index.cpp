@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 
@@ -21,6 +22,9 @@ struct Indexer {
     std::atomic<Key> current{};
     std::unordered_map<Key,Key> generations;
     Progress progress;
+    // Keep only one copy of the in-progress, deduplicated FILE order.
+    // The visible sidebar reads a bounded batch at a time.
+    std::deque<CoverRef> preview;
 
     bool checkpoint(){
         if(paused){
@@ -38,7 +42,7 @@ struct Indexer {
         }
         return false;
     }
-    bool update(const fs::path& file,const Registry& registry,bool rebuild,const ReadCover& read){
+    bool update(const fs::path& file,const Registry* registry,bool rebuild,const ReadCover& read){
         Key scope=databaseScope(file);
         current=scope;
         Store store(directory);
@@ -60,7 +64,7 @@ struct Indexer {
         }
         // Never pause while holding a SQLite statement or a write transaction.
         store.prepare(*catalog,fileOrder,[&]{return cancelled.load();});
-        std::vector<CoverRef> tiles;
+
         std::vector<Key> order;
         order.reserve(n);
         std::unordered_set<Key> seen;
@@ -83,8 +87,10 @@ struct Indexer {
                     store.put(scope,f.id,hash,seen.count(hash)?Picture{}:picture);
                 }
             }
-            if(art && *art && seen.insert(*art).second)
-                tiles.push_back({f.id,*art,std::string(f.path)});
+            if(art && *art && seen.insert(*art).second){
+                std::lock_guard lock(mutex);
+                preview.push_back({f.id,*art,std::string(f.path)});
+            }
             if(!(i%32) || i+1==n){
                 std::lock_guard lock(mutex);
                 progress.processed=i+1;
@@ -92,7 +98,7 @@ struct Indexer {
         }
         store.flush();
         if(!checkpoint() || revision()!=stamp.revision)return false;
-        if(!registry.unchanged()){
+        if(registry && !registry->unchanged()){
             Registry now;
             if(!readDatabases(now) ||
                std::find(now.databases.begin(),now.databases.end(),file)==now.databases.end())return false;
@@ -100,20 +106,32 @@ struct Indexer {
         // Keep a previous complete gallery if a drive went offline mid-job.
         if(errors && store.indexed(stamp))return false;
         if(!errors)store.saveOrder(scope,fileOrder,order);
+        std::deque<CoverRef> staged;
+        {
+            std::lock_guard lock(mutex);
+            staged.swap(preview);
+        }
+        std::vector<CoverRef> tiles(std::make_move_iterator(staged.begin()),std::make_move_iterator(staged.end()));
         if(cancelled || !store.saveSnapshot({stamp,fileOrder,0,n},tiles,!errors))return false;
         std::lock_guard lock(mutex);
         ++generations[scope];
         return true;
     }
-    std::string run(bool rebuild){
+    std::string run(bool rebuild,const fs::path& single){
         silence::backgroundPriority();
         Registry registry;
         if(!withReader)return "Artwork indexing is unavailable.";
-        if(!readDatabases(registry))return "Cannot read saved Media Explorer shortcuts. Please retry.";
         std::vector<fs::path> files;
-        std::unordered_set<Key> scopes;
-        for(auto& path:registry.databases)
-            if(scopes.insert(databaseScope(path)).second)files.push_back(path);
+        if(!single.empty()){
+            // Use the exact file resolved for the active shortcut, including
+            // copied databases and databases with duplicate display names.
+            files.push_back(single);
+        }else{
+            if(!readDatabases(registry))return "Cannot read saved Media Explorer shortcuts. Please retry.";
+            std::unordered_set<Key> scopes;
+            for(auto& path:registry.databases)
+                if(scopes.insert(databaseScope(path)).second)files.push_back(path);
+        }
         if(files.empty())return "No registered databases found.";
         withReader([&](const ReadCover& read){
             for(auto& file:files){
@@ -126,8 +144,13 @@ struct Indexer {
                     progress.processed=progress.files=0;
                 }
                 bool success=false;
-                try{success=update(file,registry,rebuild,read);}catch(...){}
-                current=0;
+                try{success=update(file,single.empty()?&registry:nullptr,rebuild,read);}catch(...){}
+                std::deque<CoverRef> discarded;
+                {
+                    std::lock_guard lock(mutex);
+                    current=0;
+                    discarded.swap(preview);
+                }
                 if(!success && !cancelled){
                     std::lock_guard lock(mutex);
                     ++progress.failed;
@@ -156,7 +179,13 @@ Progress indexProgress(){
     std::lock_guard lock(job.mutex);
     return job.progress;
 }
-void startIndex(bool rebuild){
+std::vector<CoverRef> indexPreview(Key scope,size_t offset){
+    std::lock_guard lock(job.mutex);
+    if(!indexing(scope) || offset>=job.preview.size())return {};
+    auto first=job.preview.begin()+offset;
+    return {first,first+std::min<size_t>(128,job.preview.size()-offset)};
+}
+void startIndex(bool rebuild,fs::path single){
     if(indexProgress().active)return;
     if(job.worker.joinable())job.worker.join();
     std::lock_guard lock(job.mutex);
@@ -166,9 +195,9 @@ void startIndex(bool rebuild){
     job.cancelled=false;
     job.paused=false;
     try{
-        job.worker=std::thread([rebuild]{
+        job.worker=std::thread([rebuild,single]{
             std::string message;
-            try{message=job.run(rebuild);}catch(...){message="Cannot finish artwork indexing.";}
+            try{message=job.run(rebuild,single);}catch(...){message="Cannot finish artwork indexing.";}
             job.current=0;
             std::lock_guard lock(job.mutex);
             auto& p=job.progress;

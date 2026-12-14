@@ -28,7 +28,11 @@ Click another field’s value to filter the list. With search tags enabled, the 
 
 #### Artwork
 
-Browse covers in the current file list, even when the Artwork column is hidden. Only the active Artwork tab scans the list. It loads covers in batches and pauses while you drag the divider. The grid adapts to the sidebar width. Each cover fits inside a 160 × 160 px cell with its original proportions. Cells and outer edges have 5 px of spacing.
+When a database has no artwork index, the Artwork tab asks before scanning. **Build index** indexes only that database, including files outside the current filter. **Later** skips the scan and stops prompts for that database until you restart REAPER. You can still select **Build index** in the tab at any time.
+
+New covers appear as indexing proceeds. A progress line at the bottom disappears when the task finishes. You can hide the progress window without stopping the task. Previously indexed databases continue to update automatically.
+
+Browse covers in the current file list, even when the Artwork column is hidden. The sidebar refreshes the visible list in batches and pauses that refresh while you drag the divider. The grid adapts to the sidebar width. Each cover fits inside a 160 × 160 px cell with its original proportions. Cells and outer edges have 5 px of spacing.
 
 Each distinct cover appears once, in file list order. Click a cover to open the folder of its first matching file. In a database, this filters the current database by folder and keeps other filters. With search tags enabled, the folder appears as a **Pathname** tag. In a regular folder, the browser enters the directory directly. The current preview stays loaded.
 
@@ -42,7 +46,7 @@ When you return to an unfiltered database, Requiem restores its saved list of di
 - **Rebuild artwork index for all databases...** reads every file again after confirmation. Use it if you replaced embedded artwork without updating the database records.
 - **Show indexing progress...** lets you pause, resume or cancel a task. Closing the window keeps the task running. After cancelling, run Update to reuse saved batches. A rebuild always starts over.
 
-The cache shares thumbnails by image fingerprint. It keeps about 512 MiB of thumbnail data and regenerates evicted images as they come into view. If system SQLite or the cache directory is unavailable, the sidebar uses memory for the session.
+The cache shares thumbnails by image fingerprint. It keeps about 512 MiB of thumbnail data and regenerates evicted images as they come into view. Building a database index requires SQLite and a writable cache directory. Ordinary folders can still use the in-memory cache.
 
 When Requiem first detects that a database has been removed from Media Explorer’s shortcuts, it keeps the index for seven days. Adding the database back or opening it again cancels cleanup. A registered database stays protected even if its drive is offline. With the sidebar open, idle time is used to remove expired entries in batches. Cleanup keeps any thumbnail still referenced by another database or a regular folder. It never changes the audio files or REAPER databases.
 

@@ -41,6 +41,7 @@ struct Snapshot {
 // Immutable view of the existing .ReaperFileList index. Never call a
 // ListView API from the cover worker or copy the database's path pool.
 struct Catalog {
+    std::filesystem::path sourceFile;
     Key scope{},revision{};
     struct File { Key id; std::string_view path; };
     virtual int size() const=0;

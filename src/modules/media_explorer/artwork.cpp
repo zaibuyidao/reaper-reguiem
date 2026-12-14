@@ -113,6 +113,7 @@ struct Cache {
     View requested;
     std::unique_ptr<RestoredGallery> restored;
     bool restoring{},finished{};
+    int processed{};
     Key generation{};
     std::wstring previewPath,metadataPath;
     bool stop{},dirty{},galleryActive{};
@@ -170,7 +171,12 @@ struct Cache {
                 lock.unlock();
                 store.open(scope);
                 auto result=std::make_unique<RestoredGallery>();
-                if(auto saved=store.snapshot(view)){
+                // Filtered views need the same permission check but must
+                // never restore covers from outside the search results.
+                auto saved=view.sample?store.snapshot(view):std::optional<Snapshot>{};
+                result->needsConsent=!saved && !store.hasGallery(scope);
+                result->updating=!saved && !result->needsConsent && !store.indexed(view.database);
+                if(saved){
                     result->exact=saved->exact;
                     result->paths.reserve(saved->tiles.size());
                     for(auto& ref:saved->tiles)
@@ -241,6 +247,7 @@ struct Cache {
                         }
                         lock.lock();
                         if(session!=generation || stop)continue;
+                        processed=cursor;
                         for(auto& hit:hits)found.push_back(std::move(hit));
                         if(task.path.empty())continue;
                         scanning=true;
@@ -339,6 +346,7 @@ struct Cache {
             if(stop)break;
             if((scanning || tile) && session!=generation)continue;
             if(scanning){
+                if(!replay)++processed;
                 if(!hash)continue;
                 task.art=hash;
                 found.push_back(task);
@@ -428,6 +436,7 @@ void resetGallery(){
     cache->scan.clear();
     cache->start=cache->lastBatch=cache->restoring=cache->finished=false;
     cache->restored.reset();
+    cache->processed=0;
     cache->catalog.reset();
     cache->prepared.reset();
     cache->resume.reset();
@@ -479,11 +488,12 @@ void scanGallery(std::vector<Track> paths,bool last){
     for(auto& path:paths)cache->scan.push_back(std::move(path));
     cache->wake.notify_one();
 }
-std::vector<Track> takeGallery(bool& finished){
+std::vector<Track> takeGallery(bool& finished,int& processed){
     std::vector<Track> result;
     if(cache){
         std::lock_guard lock(cache->mutex);
         finished=cache->finished;
+        processed=cache->processed;
         result.swap(cache->found);
         if(result.size()>=resultLimit)cache->wake.notify_one();
     }

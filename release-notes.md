@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.26
+
+- The Artwork tab asks before indexing a new database. Choose **Build index** to index only that database, or **Later** to defer it for this session.
+- Artwork indexing progress appears at the bottom of the tab and disappears when the task finishes.
+
 ## 0.0.25
 
 - Fixed artwork index updates and rebuilds failing when Media Explorer shortcuts include empty, missing or stale entries.

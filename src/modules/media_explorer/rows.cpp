@@ -274,6 +274,7 @@ bool readFiles(const fs::path& file,Cancel cancelled,Visit visit,Data data) {
 template<typename Cancel>
 std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled,bool forRows=true) {
     auto idx=std::make_shared<Index>();
+    idx->sourceFile=file;
     idx->scope=covers::databaseScope(file);
     std::string lastDirectory;
     bool indexed=false;

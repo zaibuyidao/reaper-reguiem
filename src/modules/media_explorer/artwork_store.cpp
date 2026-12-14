@@ -448,6 +448,18 @@ bool Store::saveSnapshot(const View& view,const std::vector<CoverRef>& tiles,boo
         return true;
     }catch(...){s.fail();return false;}
 }
+// A changed database can still be updated incrementally. Individual
+// cached files from a cancelled first scan do not constitute a gallery.
+bool Store::hasGallery(Key scope){
+    if(!available() || !scope)return false;
+    auto& s=*impl;
+    try{
+        Statement gallery(*s.api,s.db,"SELECT 1 FROM galleries WHERE scope=? "
+            "UNION ALL SELECT 1 FROM layouts WHERE scope=? LIMIT 1");
+        gallery.bind(1,scope);gallery.bind(2,scope);
+        return gallery.next();
+    }catch(...){return false;}
+}
 bool Store::indexed(DatabaseStamp stamp){
     if(!available())return false;
     auto& s=*impl;

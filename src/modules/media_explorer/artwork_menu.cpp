@@ -31,6 +31,13 @@ bool add(HMENU menu,const char* text,UINT_PTR id,unsigned flags=MF_STRING){
 #endif
 }
 #ifndef _WIN32
+void promptControls(HWND h,int){
+    SWELL_MakeSetCurParms(2,2,0,0,h,false,false);
+    SWELL_MakeLabel(-1,"This database has not been indexed yet.",-1,10,10,245,14,0);
+    SWELL_MakeLabel(-1,"Would you like to build its artwork index now?",-1,10,26,245,14,0);
+    SWELL_MakeButton(1,"Build index",IDOK,111,50,76,16,0);
+    SWELL_MakeButton(0,"Later",IDCANCEL,192,50,58,16,0);
+}
 void controls(HWND h,int){
     SWELL_MakeSetCurParms(2,2,0,0,h,false,false);
     for(int i=0;i<3;++i)SWELL_MakeLabel(-1,"",1200+i,10,10+18*i,300,16,0);
@@ -76,6 +83,14 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
     }
     return FALSE;
 }
+INT_PTR CALLBACK prompt(HWND h,UINT msg,WPARAM w,LPARAM){
+    if(msg==WM_INITDIALOG)return TRUE;
+    if(msg==WM_CLOSE || (msg==WM_COMMAND && (LOWORD(w)==IDOK || LOWORD(w)==IDCANCEL))){
+        EndDialog(h,msg==WM_CLOSE?IDCANCEL:LOWORD(w));
+        return TRUE;
+    }
+    return FALSE;
+}
 void show(HWND owner){
     if(!window){
 #ifdef _WIN32
@@ -91,6 +106,19 @@ void show(HWND owner){
     ShowWindow(window,SW_SHOW);
     SetForegroundWindow(window);
 }
+}
+bool confirmIndex(HWND owner){
+#ifdef _WIN32
+    return DialogBoxW(reinterpret_cast<HINSTANCE>(&__ImageBase),MAKEINTRESOURCEW(303),owner,prompt)==IDOK;
+#else
+    SWELL_DialogResourceIndex resource{MAKEINTRESOURCE(303),"Artwork index not found",4,promptControls,520,154,nullptr};
+    return SWELL_DialogBox(&resource,resource.resid,owner,prompt,0)==IDOK;
+#endif
+}
+void buildIndex(HWND owner,const std::filesystem::path& file){
+    if(file.empty())return;
+    covers::startIndex(false,file);
+    show(owner);
 }
 void shutdown(){if(window)DestroyWindow(window);}
 bool owns(unsigned id){return id>=updateId && id<=progressId;}
