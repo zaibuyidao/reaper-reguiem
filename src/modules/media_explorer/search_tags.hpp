@@ -9,6 +9,7 @@ namespace media::search_tags {
 inline constexpr char menuLabel[]="Enable search tags and lock";
 bool enabled();
 bool filteringUcs();
+std::wstring galleryFilter();
 void toggleEnabled(HWND explorer);
 void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver);
 void update(HWND explorer);

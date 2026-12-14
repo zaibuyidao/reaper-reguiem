@@ -1,5 +1,11 @@
 # Requiem release notes
 
+## 0.0.24
+
+- The Artwork tab restores the saved cover list when you revisit a database. Changes are processed in the background.
+- Use **Requiem → Artwork** to update or rebuild the artwork index for all databases and view progress.
+- Fixed dragging the Windows scrollbar on the Metadata and Artwork tabs.
+
 ## 0.0.23
 
 - Fixed missing Waveform previews when multiple databases share a name. Switching between copies now uses the selected database.

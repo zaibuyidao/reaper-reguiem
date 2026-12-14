@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,15 +15,41 @@ inline Key digest(std::string_view value,Key hash=14695981039346656037ULL){
     return hash?hash:1;
 }
 
+// Available before the much larger row index has been parsed.
+struct DatabaseStamp {
+    Key scope{},revision{};
+    bool operator==(const DatabaseStamp& b)const{return scope==b.scope && revision==b.revision;}
+};
+inline Key databaseRevision(std::filesystem::file_time_type stamp,std::uintmax_t size){
+    return digest(std::to_string(static_cast<Key>(stamp.time_since_epoch().count()))+"/"+std::to_string(size));
+}
+struct View {
+    DatabaseStamp database;
+    Key sort{},sample{};
+    int count{};
+};
+constexpr Key fileOrder=~Key{}; // Background index, before a native view is known.
+struct CoverRef {
+    Key id,art;
+    std::string path;
+};
+struct Snapshot {
+    std::vector<CoverRef> tiles;
+    bool exact{};
+};
+
 // Immutable view of the existing .ReaperFileList index. Never call a
 // ListView API from the cover worker or copy the database's path pool.
 struct Catalog {
-    Key scope{};
+    Key scope{},revision{};
     struct File { Key id; std::string_view path; };
     virtual int size() const=0;
     virtual File file(int index) const=0;
     virtual ~Catalog()=default;
 };
+
+std::shared_ptr<const Catalog> readCatalog(const std::filesystem::path& file,
+                                           const std::function<bool()>& cancelled);
 
 struct Track {
     std::wstring path;
@@ -41,7 +69,7 @@ struct Order {
     struct Addition { int row; Slot file; };
     std::vector<Slot> retained,missing;
     std::vector<Addition> added;
-    bool removed{};
+    bool removed{},provisional{};
     int low{},high=-1,probe{};
     enum Result { Pending, Replay, ReadRows };
     template<class Read,class Expired>

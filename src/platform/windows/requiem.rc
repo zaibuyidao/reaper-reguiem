@@ -31,8 +31,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,0,23,0
- PRODUCTVERSION 0,0,23,0
+ FILEVERSION 0,0,24,0
+ PRODUCTVERSION 0,0,24,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_DLL
 BEGIN
@@ -41,8 +41,8 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "ProductName", "Requiem"
-            VALUE "FileVersion", "0.0.23.0"
-            VALUE "ProductVersion", "0.0.23.0"
+            VALUE "FileVersion", "0.0.24.0"
+            VALUE "ProductVersion", "0.0.24.0"
             VALUE "InternalName", "Requiem"
             VALUE "OriginalFilename", "reaper_requiem-x64.dll"
             VALUE "FileDescription", "REAPER enhancements"
@@ -52,4 +52,17 @@ BEGIN
     BEGIN
         VALUE "Translation", 0x0409, 1200
     END
+END
+
+302 DIALOGEX 0, 0, 320, 98
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Artwork indexing"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", 1200, 10, 10, 300, 14, SS_NOPREFIX
+    LTEXT "", 1201, 10, 28, 300, 14, SS_NOPREFIX
+    LTEXT "", 1202, 10, 46, 300, 14, SS_NOPREFIX
+    PUSHBUTTON "Pause", 1203, 118, 72, 58, 16
+    PUSHBUTTON "Cancel task", 1204, 181, 72, 68, 16
+    DEFPUSHBUTTON "Hide", IDCANCEL, 254, 72, 56, 16
 END

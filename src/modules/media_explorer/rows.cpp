@@ -272,7 +272,7 @@ bool readFiles(const fs::path& file,Cancel cancelled,Visit visit,Data data) {
     return stream.eof() && !cancelled();
 }
 template<typename Cancel>
-std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
+std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled,bool forRows=true) {
     auto idx=std::make_shared<Index>();
     idx->scope=covers::databaseScope(file);
     std::string lastDirectory;
@@ -283,7 +283,7 @@ std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
         auto pos=name.find_last_of(sep);
         auto leaf=wide(std::string_view(name).substr(pos==name.npos ? 0 : pos+1));
         if (leaf.empty()) return true;
-        if(pos!=name.npos && (lastDirectory.size()!=pos+1 || name.compare(0,pos+1,lastDirectory)!=0)){
+        if(forRows && pos!=name.npos && (lastDirectory.size()!=pos+1 || name.compare(0,pos+1,lastDirectory)!=0)){
             lastDirectory.assign(name,0,pos+1);
             idx->folders->add(wide(lastDirectory));
         }
@@ -299,7 +299,7 @@ std::shared_ptr<Index> readIndex(const fs::path& file, Cancel cancelled) {
     },[&](std::string_view data){
         if(indexed)idx->metadata(data);
     }))return {};
-    std::sort(idx->entries.begin(),idx->entries.end(),[](const Record& a,const Record& b){return a.hash<b.hash;});
+    if(forRows)std::sort(idx->entries.begin(),idx->entries.end(),[](const Record& a,const Record& b){return a.hash<b.hash;});
     return idx;
 }
 template<typename Cancel>
@@ -352,11 +352,13 @@ struct RowResolver::Impl {
     bool stopping=false;
     std::wstring wantResource,wantLocation;
     std::shared_ptr<const Index> ready,active;
+    covers::DatabaseStamp stampReady,stampActive;
     struct Lookup { std::wstring file,origin,current; };
     std::optional<Lookup> lookup;
     std::optional<Database> answer;
     std::atomic<uint64_t> lookupId{};
-    std::uint64_t published{},consumed{};
+    std::atomic<std::uint64_t> published{};
+    std::uint64_t consumed{};
     std::thread worker;
     Impl():worker([this]{run();}) {}
     ~Impl() {
@@ -369,7 +371,7 @@ struct RowResolver::Impl {
          ++revision; wantResource=resource; wantLocation=absolute(std::wstring_view(location)) ? L"" : location;
          wantOccurrence=occurrence;
          database=equal(std::wstring_view(wantLocation).substr(0,4),L"DB: ");
-         ready.reset(); ++published; active.reset();}
+         stampReady={}; ready.reset(); ++published; active.reset();}
         changed.notify_one();
     }
     bool refreshIndex(std::wstring next){
@@ -392,6 +394,7 @@ struct RowResolver::Impl {
         if(consumed==published)return moved;
         consumed=published;
         active=ready;
+        stampActive=stampReady;
         return true;
     }
     void run() {
@@ -439,6 +442,8 @@ struct RowResolver::Impl {
                     // Custom shortcut labels may lack the DB prefix. Publish
                     // the mode before reading any rows, even for an empty DB.
                     database=!file.empty();
+                    stampReady=file.empty()?covers::DatabaseStamp{}:
+                        covers::DatabaseStamp{covers::databaseScope(file),covers::databaseRevision(mtime,size)};
                     ready.reset();
                     ++published;
                 }
@@ -446,6 +451,7 @@ struct RowResolver::Impl {
                 if (!file.empty() && (fs::last_write_time(file,ec)!=mtime || ec || fs::file_size(file,ec)!=size || ec)) continue;
                 std::lock_guard guard(mutex);
                 if (current!=revision) continue;
+                if(result)result->revision=stampReady.revision;
                 ready=std::move(result);++published; lastFile=file;stamp=mtime;bytes=size;
             } catch (...) { std::lock_guard guard(mutex); if(current==revision){ready.reset();++published;} }
         }
@@ -498,6 +504,7 @@ bool RowResolver::refresh() {
     x.query=std::move(query);x.recursive=recursive;x.leading=leading;
     return changed;
 }
+bool RowResolver::indexPending() const {return impl_ && impl_->published!=impl_->consumed;}
 std::uint64_t RowResolver::indexVersion() const {return impl_?impl_->consumed:0;}
 bool RowResolver::browsingDatabase(){
     if(!impl_)return false;
@@ -552,6 +559,21 @@ void RowResolver::sortByArtwork(){
     click.iItem=-1;click.iSubItem=media::imageSubitem;
     SendMessage(explorer,WM_NOTIFY,click.hdr.idFrom,LPARAM(&click));
 }
+covers::DatabaseStamp RowResolver::artworkDatabase() const {
+    return impl_?impl_->stampActive:covers::DatabaseStamp{};
+}
+std::uint64_t RowResolver::artworkSample(int count) const {
+    // Check native order without consulting the still-loading row index.
+    covers::Key key=1;
+    int checks=std::min(count,12);
+    for(int i=0;i<checks;++i){
+        int row=checks==1?0:int(std::int64_t(i)*(count-1)/(checks-1));
+        auto name=cell(impl_->list,row,0);
+        if(name.empty())return 0;
+        key=covers::digest({reinterpret_cast<const char*>(name.data()),name.size()*sizeof(wchar_t)},key);
+    }
+    return key;
+}
 std::shared_ptr<const covers::Catalog> RowResolver::artworkCatalog() const {
     return impl_?impl_->active:nullptr;
 }
@@ -578,3 +600,13 @@ std::wstring RowResolver::path(int row,std::uint64_t* identity) const {
     return x.location+(x.location.back()==wchar_t(sep)?L"":std::wstring(1,sep))+name;
 }
 } // namespace requiem
+
+std::shared_ptr<const covers::Catalog> covers::readCatalog(const std::filesystem::path& file,
+                                                         const std::function<bool()>& cancelled){
+    auto stamp=std::filesystem::last_write_time(file);
+    auto size=std::filesystem::file_size(file);
+    auto catalog=requiem::readIndex(file,cancelled,false);
+    if(!catalog || std::filesystem::last_write_time(file)!=stamp || std::filesystem::file_size(file)!=size)return {};
+    catalog->revision=databaseRevision(stamp,size);
+    return catalog;
+}

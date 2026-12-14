@@ -5,7 +5,7 @@
 #include <optional>
 #include <string>
 
-namespace covers { struct Catalog; }
+namespace covers { struct Catalog; struct DatabaseStamp; }
 namespace requiem {
 struct DatabaseFolder;
 // All public methods run on the source list's UI thread. File I/O belongs to the worker.
@@ -21,9 +21,12 @@ public:
     void shutdown();
     // Call before a visible-row scan. True when location, search mode or catalog has changed.
     bool refresh();
+    bool indexPending() const;
     std::uint64_t indexVersion() const;
     bool browsingDatabase();
     std::shared_ptr<const DatabaseFolder> databaseFolders();
+    covers::DatabaseStamp artworkDatabase() const;
+    std::uint64_t artworkSample(int count) const;
     std::shared_ptr<const covers::Catalog> artworkCatalog() const;
     std::wstring path(int row,std::uint64_t* identity=nullptr) const;
     std::wstring location() const;

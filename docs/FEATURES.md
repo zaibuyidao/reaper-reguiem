@@ -34,6 +34,14 @@ Each distinct cover appears once, in file list order. Click a cover to open the 
 
 Requiem stores the sidebar index and thumbnails in `Requiem/Data/Artwork/artwork-v1.sqlite3` under the REAPER resource directory. The first scan reads media in the background and saves progress in batches. After a database rescan, Requiem compares file records with the index, reuses matches (including files without covers) and removes deleted tracks from the gallery. Filtering does not remove tracks from the index.
 
+When you return to an unfiltered database, Requiem restores its saved list of distinct covers. A new sort or filter uses the file list order. An index built before you open a database can initially show covers in database order while the sidebar checks the current sort.
+
+**Requiem → Artwork** also works with the sidebar closed.
+
+- **Update artwork index for all databases...** scans registered Media Explorer databases, skips unchanged databases and reuses indexed files.
+- **Rebuild artwork index for all databases...** reads every file again after confirmation. Use it if you replaced embedded artwork without updating the database records.
+- **Show indexing progress...** lets you pause, resume or cancel a task. Closing the window keeps the task running. After cancelling, run Update to reuse saved batches. A rebuild always starts over.
+
 The cache shares thumbnails by image fingerprint. It keeps about 512 MiB of thumbnail data and regenerates evicted images as they come into view. If system SQLite or the cache directory is unavailable, the sidebar uses memory for the session.
 
 When Requiem first detects that a database has been removed from Media Explorer’s shortcuts, it keeps the index for seven days. Adding the database back or opening it again cancels cleanup. A registered database stays protected even if its drive is offline. With the sidebar open, idle time is used to remove expired entries in batches. Cleanup keeps any thumbnail still referenced by another database or a regular folder. It never changes the audio files or REAPER databases.

@@ -26,6 +26,9 @@ public:
     std::optional<Key> lookup(Key scope,Key id);
     Picture load(Key art);
     void put(Key scope,Key id,Key art,const Picture& image);
+    bool indexed(DatabaseStamp stamp);
+    std::optional<Snapshot> snapshot(const View& view);
+    bool saveSnapshot(const View& view,const std::vector<CoverRef>& tiles,bool complete);
     void saveOrder(Key scope,Key sort,const std::vector<Key>& order);
     void flush();
     void release();

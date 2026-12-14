@@ -1,6 +1,7 @@
 #include "artwork.hpp"
 #include "files.hpp"
 #include "artwork_store.hpp"
+#include "artwork_index.hpp"
 #include "preview_io.hpp"
 #include <chrono>
 #include <cstring>
@@ -49,27 +50,7 @@ uint64_t flacOffset(std::ifstream& file,uint64_t size,uint64_t offset,uint64_t l
     }
     return offset;
 }
-struct Cache {
-    struct Entry {
-        Stamp stamp;
-        Picture picture;
-        Clock::time_point checked;
-        uint64_t lastUse{};
-        Key art{};
-    };
-    std::unordered_map<std::wstring,Entry> entries;
-    std::mutex mutex;
-    std::condition_variable wake;
-    std::vector<std::wstring> wanted;
-    std::vector<Track> viewport,found;
-    std::deque<Track> scan;
-    std::shared_ptr<const Catalog> catalog;
-    std::unique_ptr<Order> prepared,resume;
-    bool start{},complete{},lastBatch{};
-    Key sortKey{},generation{};
-    std::wstring previewPath,metadataPath;
-    bool stop{},dirty{},galleryActive{};
-    uint64_t serial{};
+struct Reader {
     std::vector<unsigned char> lastBytes;
     Picture lastPicture;
     std::weak_ptr<const Image> previous;
@@ -82,12 +63,6 @@ struct Cache {
             lastHash=fingerprint(*picture);
         }
         return lastHash;
-    }
-    std::thread worker;
-    Cache():worker([this]{run();}){}
-    ~Cache(){
-        {std::lock_guard lock(mutex);stop=true;}
-        wake.notify_one();worker.join();
     }
     Picture read(const std::wstring& path,uint64_t size,bool& verified) {
         auto name=silence::utf8(path);
@@ -117,12 +92,47 @@ struct Cache {
         verified=!hasData;
         return {};
     }
+};
+struct Cache {
+    struct Entry {
+        Stamp stamp;
+        Picture picture;
+        Clock::time_point checked;
+        uint64_t lastUse{};
+        Key art{};
+    };
+    std::unordered_map<std::wstring,Entry> entries;
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::vector<std::wstring> wanted;
+    std::vector<Track> viewport,found;
+    std::deque<Track> scan;
+    std::shared_ptr<const Catalog> catalog;
+    std::unique_ptr<Order> prepared,resume;
+    bool start{},complete{},lastBatch{};
+    View requested;
+    std::unique_ptr<RestoredGallery> restored;
+    bool restoring{},finished{};
+    Key generation{};
+    std::wstring previewPath,metadataPath;
+    bool stop{},dirty{},galleryActive{};
+    uint64_t serial{};
+    Reader reader;
+    std::thread worker;
+    Cache():worker([this]{run();}){}
+    ~Cache(){
+        {std::lock_guard lock(mutex);stop=true;}
+        wake.notify_one();worker.join();
+    }
     void run() {
         silence::backgroundPriority();
         Store store(directory);
         std::shared_ptr<const Catalog> source;
-        Key scope{},sort{},session{};
+        Key scope{},sort{},session{},indexRevision{};
         std::vector<Key> order;
+        View view;
+        std::vector<CoverRef> snapshot;
+        bool verifiedAll=true;
         std::unordered_set<Key> seen;
         bool full=false,writing=false,valid=true;
         std::unique_ptr<Order> replay;
@@ -138,7 +148,7 @@ struct Cache {
                 lock.unlock();
                 store.release();
                 source.reset();replay.reset();
-                seen.clear();order.clear();
+                seen.clear();order.clear();snapshot.clear();verifiedAll=true;
                 scope=sort=0;cursor=0;inserted=0;
                 full=writing=false;valid=true;
                 lock.lock();
@@ -153,12 +163,39 @@ struct Cache {
             bool scanning=false,tile=false;
             if(!previewPath.empty() && due(previewPath))task.path=previewPath;
             else if(!metadataPath.empty() && due(metadataPath))task.path=metadataPath;
-            else if(auto it=std::find_if(wanted.begin(),wanted.end(),due);it!=wanted.end())task.path=*it;
+            else if(galleryActive && restoring){
+                view=requested;
+                scope=view.database.scope;
+                restoring=false;
+                lock.unlock();
+                store.open(scope);
+                auto result=std::make_unique<RestoredGallery>();
+                if(auto saved=store.snapshot(view)){
+                    result->exact=saved->exact;
+                    result->paths.reserve(saved->tiles.size());
+                    for(auto& ref:saved->tiles)
+                        result->paths.push_back({audition::decode(ref.path.c_str()),ref.id,ref.art});
+                }
+                lock.lock();
+                if(session==generation){
+                    restored=std::move(result);
+                    idle=restored->exact;
+                    nextReview=Clock::now()+std::chrono::seconds(1);
+                }
+                continue;
+            }else if(auto it=std::find_if(wanted.begin(),wanted.end(),due);it!=wanted.end())task.path=*it;
             else if(galleryActive){
-                if(start){
+                auto visible=std::find_if(viewport.begin(),viewport.end(),[&](const Track& t){
+                    auto entry=entries.find(t.path);
+                    return entry==entries.end() || (entry->second.picture
+                        ? entry->second.art!=t.art : due(t.path));
+                });
+                if(visible!=viewport.end()){task=*visible;tile=true;}
+                else if(start && !indexing(requested.database.scope)){
                     source=std::move(catalog);
                     scope=source?source->scope:0;
-                    sort=sortKey;full=complete;
+                    view=requested;sort=view.sort;full=complete;
+                    indexRevision=indexGeneration(scope);
                     start=false;
                     lock.unlock();
                     store.open(scope);
@@ -179,13 +216,7 @@ struct Cache {
                     }
                     continue;
                 }
-                auto visible=std::find_if(viewport.begin(),viewport.end(),[&](const Track& t){
-                    auto entry=entries.find(t.path);
-                    return entry==entries.end() || (entry->second.picture
-                        ? entry->second.art && entry->second.art!=t.art : due(t.path));
-                });
-                if(visible!=viewport.end()){task=*visible;tile=true;}
-                else if(found.size()<resultLimit){
+                else if(!start && found.size()<resultLimit && !indexing(scope)){
                     if(resume)replay=std::move(resume);
                     if(replay && cursor<source->size()){
                         // Rebuild compact tiles in bounded runs off the UI mutex.
@@ -197,8 +228,10 @@ struct Cache {
                             order.push_back(slot.id);
                             auto known=store.lookup(scope,slot.id);
                             if(known){
-                                if(*known && seen.insert(*known).second)
+                                if(*known && seen.insert(*known).second){
                                     hits.push_back({{},slot.id,*known,slot.index});
+                                    snapshot.push_back({slot.id,*known,std::string(source->file(slot.index).path)});
+                                }
                                 continue;
                             }
                             task.id=slot.id;
@@ -222,14 +255,19 @@ struct Cache {
                         lastBatch=false;
                         lock.unlock();
                         if(full && source && valid && order.size()==size_t(source->size()) &&
-                           (!replay || !replay->added.empty() || replay->removed))
-                            store.saveOrder(scope,sort,order);
+                           indexRevision==indexGeneration(scope) && !indexing(scope)){
+                            if(!replay || replay->provisional || !replay->added.empty() || replay->removed)
+                                store.saveOrder(scope,sort,order);
+                            if(view.sample)store.saveSnapshot(view,snapshot,verifiedAll);
+                        }
+                        snapshot.clear();
                         store.release();
                         replay.reset();order.clear();seen.clear();
                         writing=false;
                         idle=true;
                         nextReview=Clock::now()+std::chrono::seconds(1);
                         lock.lock();
+                        if(session==generation)finished=true;
                         continue;
                     }
                 }
@@ -264,7 +302,7 @@ struct Cache {
             Stamp stamp;
             Picture picture;
             Key hash{};
-            bool hit=false;
+            bool hit=false,verified=false;
             try{
                 if(scanning && task.id){
                     if(auto value=store.lookup(scope,task.id)){hash=*value;hit=true;}
@@ -277,16 +315,15 @@ struct Cache {
                         if(auto value=store.lookup(0,task.id)){hash=*value;hit=true;}
                     }
                     if(stamp && !hit){
-                        bool verified=false;
                         if(stamp==prior.stamp && prior.picture && !(scanning && scope)){
                             picture=prior.picture;
                             verified=true;
-                        }else picture=read(path,stamp->size,verified);
+                        }else picture=reader.read(path,stamp->size,verified);
                         if((scanning || tile) && verified){
-                            hash=picture?identify(picture):0;
+                            hash=picture?reader.identify(picture):0;
                             if(scanning || hash==task.art){
                                 bool first=picture && (tile || !seen.count(hash));
-                                store.put(scope,task.id,hash,first?picture:Picture{});
+                                store.put(scope,tile?0:task.id,hash,first?picture:Picture{});
                                 writing=true;
                             }
                         }
@@ -294,6 +331,10 @@ struct Cache {
                 }
             }catch(...){stamp.reset();}
             if(scanning && hash && !seen.insert(hash).second)hash=0;
+            if(scanning && full){
+                if(!hit && !verified)verifiedAll=false;
+                if(hash)snapshot.push_back({task.id,hash,silence::utf8(path)});
+            }
             lock.lock();
             if(stop)break;
             if((scanning || tile) && session!=generation)continue;
@@ -338,6 +379,20 @@ void init(void* (*get)(const char*)) {
     }
     openSource=reinterpret_cast<decltype(openSource)>(get("PCM_Source_CreateFromFileEx"));
     destroySource=reinterpret_cast<decltype(destroySource)>(get("PCM_Source_Destroy"));
+    if(openSource && destroySource && !directory.empty()){
+        configureIndex(resource,config,directory,[](const auto& visit){
+            Reader reader;
+            visit([&](const std::string& name,Picture& image,Key& hash){
+                auto path=audition::decode(name.c_str());
+                auto stamp=silence::fileStamp(path);
+                if(!stamp)return false;
+                bool verified=false;
+                image=reader.read(path,stamp->size,verified);
+                hash=image?reader.identify(image):0;
+                return verified;
+            });
+        });
+    }
 }
 void visible(const std::vector<std::wstring>& paths) {
     if(!ready(!paths.empty()))return;
@@ -371,7 +426,8 @@ void resetGallery(){
     std::lock_guard lock(cache->mutex);
     ++cache->generation;
     cache->scan.clear();
-    cache->start=cache->lastBatch=false;
+    cache->start=cache->lastBatch=cache->restoring=cache->finished=false;
+    cache->restored.reset();
     cache->catalog.reset();
     cache->prepared.reset();
     cache->resume.reset();
@@ -379,12 +435,24 @@ void resetGallery(){
     cache->found.clear();
     cache->viewport.clear();
 }
-void beginGallery(std::shared_ptr<const Catalog> catalog,bool full,Key sort){
+void restoreGallery(View view){
+    if(!cache)return;
+    std::lock_guard lock(cache->mutex);
+    cache->requested=view;
+    cache->restoring=true;
+    cache->wake.notify_one();
+}
+std::unique_ptr<RestoredGallery> takeRestoredGallery(){
+    if(!cache)return {};
+    std::lock_guard lock(cache->mutex);
+    return std::move(cache->restored);
+}
+void beginGallery(std::shared_ptr<const Catalog> catalog,bool full,View view){
     if(!cache)return;
     std::lock_guard lock(cache->mutex);
     cache->catalog=std::move(catalog);
     cache->complete=full;
-    cache->sortKey=sort;
+    cache->requested=view;
     cache->start=true;
     cache->wake.notify_one();
 }
@@ -402,7 +470,7 @@ void replayOrder(std::unique_ptr<Order> order){
 bool galleryHasRoom(){
     if(!cache)return false;
     std::lock_guard lock(cache->mutex);
-    return cache->galleryActive && cache->scan.size()<64;
+    return cache->galleryActive && cache->scan.size()<512;
 }
 void scanGallery(std::vector<Track> paths,bool last){
     if(!cache)return;
@@ -411,10 +479,11 @@ void scanGallery(std::vector<Track> paths,bool last){
     for(auto& path:paths)cache->scan.push_back(std::move(path));
     cache->wake.notify_one();
 }
-std::vector<Track> takeGallery(){
+std::vector<Track> takeGallery(bool& finished){
     std::vector<Track> result;
     if(cache){
         std::lock_guard lock(cache->mutex);
+        finished=cache->finished;
         result.swap(cache->found);
         if(result.size()>=resultLimit)cache->wake.notify_one();
     }
@@ -440,5 +509,5 @@ bool changed() {
     std::lock_guard lock(cache->mutex);
     bool result=cache->dirty;cache->dirty=false;return result;
 }
-void shutdown(){cache.reset();}
+void shutdown(){shutdownIndex();cache.reset();}
 }

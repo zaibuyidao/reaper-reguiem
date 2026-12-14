@@ -607,6 +607,7 @@ void listenForEnter(bool listen){
 }
 }
 bool enabled(){return featureEnabled;}
+std::wstring galleryFilter(){return featureEnabled?active.query():std::wstring{};}
 bool filteringUcs(){return !active.ucs.expression.empty();}
 void toggleEnabled(HWND explorer){
     featureEnabled=!featureEnabled;

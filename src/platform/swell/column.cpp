@@ -5,6 +5,7 @@
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
+#include "artwork_menu.hpp"
 #include "columns.hpp"
 #include "sizes.hpp"
 #include "preview_io.hpp"
@@ -183,6 +184,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
+    artwork_menu::append(h);
     ucs_menu::append(h);
     add(h,"Show grid lines in file list",fileGridId);
     add(h,"Row height and text size...",sizesId);
@@ -230,6 +232,7 @@ bool action(unsigned id) {
     }
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
+    else if(artwork_menu::command(explorer,id))return true;
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
     else if(id==sizesId){sizes::show(explorer);lastRows={};}
     else if(id==previewArtworkId || id==previewRadarId)preview_panel::toggle(id);
@@ -592,5 +595,5 @@ bool initialize(reaper_plugin_info_t* info){
 void service(){
     try {update();}catch(...){paused=true;detach();}
 }
-void shutdown(){detach();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
+void shutdown(){artwork_menu::shutdown();detach();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
 }

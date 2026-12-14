@@ -8,9 +8,11 @@
 #include "sidebar_tabs.hpp"
 #include "metadata_panel.hpp"
 #include "artwork.hpp"
+#include "artwork_index.hpp"
 #include "rows.hpp"
 #include "preview_io.hpp"
 #include "search_filter.hpp"
+#include "search_tags.hpp"
 #include "preview_path.hpp"
 #include <algorithm>
 #include <array>
@@ -59,12 +61,13 @@ struct Gallery : Viewport {
     std::vector<covers::Track> paths;
     std::vector<covers::Picture> tiles;
     std::vector<covers::Track> visible;
-    std::shared_ptr<const covers::Catalog> catalog;
+    std::shared_ptr<const covers::Catalog> catalog,building;
     std::unique_ptr<covers::Order> plan;
-    bool waiting{};
-    std::array<std::wstring,3> samples;
-    std::wstring query;
-    uint64_t version{},sort{};
+    bool waiting{},restoring{},needsIndex{},replacing{},done{};
+    std::vector<covers::Track> staged;
+    covers::View view;
+    std::wstring query,location;
+    uint64_t version{},refreshId{};
     Clock::time_point nextCheck{};
     int count=-1,next{},first{},columns=1;
     bool invalid=true,active=false;
@@ -74,10 +77,15 @@ struct Gallery : Viewport {
         covers::setGalleryActive(show);
     }
 
-    void reset(){
+    void reset(bool keep=false){
         covers::resetGallery();
         plan.reset();
-        waiting=false;
+        waiting=restoring=needsIndex=done=false;
+        replacing=keep;
+        staged.clear();
+        building.reset();
+        next=0;
+        if(keep){covers::galleryViewport(visible);return;}
         catalog.reset();
         paths.clear();
         tiles.clear();
@@ -90,30 +98,61 @@ struct Gallery : Viewport {
         auto now=Clock::now();
         bool changed=false;
         int n=ListView_GetItemCount(list);
-        if(invalid || n!=count || now>=nextCheck){
+        if(invalid || n!=count || now>=nextCheck || rows.indexPending() || rows.indexVersion()!=version){
             rows.refresh();
-            auto filter=rows.search();
+            auto filter=search_tags::galleryFilter();
+            if(filter.empty())filter=rows.search();
+            auto dir=rows.location();
+            auto db=rows.artworkDatabase();
             auto key=orderKey(list);
-            std::array<std::wstring,3> keys{};
-            if(n>0)keys={rows.path(0),rows.path(n/2),rows.path(n-1)};
-            if(invalid || n!=count || sort!=key || version!=rows.indexVersion() || filter!=query || keys!=samples){
-                reset();
-                invalid=false;
-                changed=true;
+            bool same=location==dir && filter==query && key==view.sort;
+            bool check=invalid || n!=count || version!=rows.indexVersion() || !same;
+            auto sample=check || !view.sample?rows.artworkSample(n):view.sample;
+            auto generation=covers::indexGeneration(db.scope);
+            if(!same || count!=n || !(db==view.database) || sample!=view.sample ||
+               refreshId!=generation || (invalid && !db.scope)){
+                bool keep=same && db.scope && db.scope==view.database.scope && filter.empty() && !paths.empty() && n;
+                reset(keep);
+                changed=!keep;
                 count=n;
-                version=rows.indexVersion();
-                sort=key;
+                location=std::move(dir);
                 query=std::move(filter);
-                samples=std::move(keys);
-                catalog=rows.artworkCatalog();
-                if(catalog || search_tags::absolutePath(rows.location())){
-                    bool full=catalog && catalog->size()==n && query.empty();
-                    covers::beginGallery(catalog,full,sort);
-                    if(!n)covers::scanGallery({},true);
-                    waiting=true;
-                }else next=count; // Wait for the background database index.
+                view={db,key,sample,n};
+                refreshId=generation;
+                restoring=db.scope && query.empty() && n && sample;
+                if(restoring)covers::restoreGallery(view);
+                needsIndex=true;
             }
+            invalid=false;
+            version=rows.indexVersion();
             nextCheck=now+std::chrono::milliseconds(250);
+        }
+        if(done)return changed;
+        if(restoring){
+            auto saved=covers::takeRestoredGallery();
+            if(!saved)return changed;
+            restoring=false;
+            if(saved->exact || !saved->paths.empty()){
+                paths=std::move(saved->paths);
+                catalog.reset();
+                replacing=!saved->exact;
+                changed=true;
+            }
+            if(saved->exact){done=true;return true;}
+            if(changed)return true; // Queue visible thumbnails before reconciling the file order.
+        }
+        if(needsIndex){
+            if(covers::indexing(view.database.scope))return changed;
+            if(refreshId!=covers::indexGeneration(view.database.scope)){invalid=true;return changed;}
+            auto current=rows.artworkCatalog();
+            if(!current && !search_tags::absolutePath(location))return changed;
+            bool full=current && current->size()==count && query.empty();
+            covers::beginGallery(current,full,view);
+            if(!count)covers::scanGallery({},true);
+            if(replacing)building=current;
+            else catalog=current;
+            needsIndex=false;
+            waiting=true;
         }
         auto until=Clock::now()+std::chrono::milliseconds(1);
         if(waiting){
@@ -127,7 +166,6 @@ struct Gallery : Viewport {
             if(decision==covers::Order::Pending)return changed;
             if(decision==covers::Order::Replay){
                 next=count;
-                paths.reserve(count);
                 covers::replayOrder(std::move(plan));
             }
             waiting=false;
@@ -135,7 +173,7 @@ struct Gallery : Viewport {
         }
         if(next<count && covers::galleryHasRoom()){
             std::vector<covers::Track> batch;
-            int end=std::min(next+64,count);
+            int end=std::min(next+512,count);
             do{
                 covers::Track track;
                 track.path=rows.path(next++,&track.id);
@@ -143,8 +181,17 @@ struct Gallery : Viewport {
             }while(next<end && Clock::now()<until);
             covers::scanGallery(std::move(batch),next==count);
         }
-        auto results=covers::takeGallery();
-        for(auto& path:results)paths.push_back(std::move(path));
+        auto results=covers::takeGallery(done);
+        auto& destination=replacing?staged:paths;
+        for(auto& path:results)destination.push_back(std::move(path));
+        if(replacing){
+            if(!done)return changed;
+            paths.swap(staged);
+            staged.clear();
+            catalog=std::move(building);
+            replacing=false;
+            return true;
+        }
         return changed || !results.empty();
     }
     RECT imageRect(int i) const {
@@ -190,12 +237,18 @@ struct Gallery : Viewport {
             return;
         }
         visible.assign(paths.begin()+first,paths.begin()+last);
-        for(auto& item:visible){
-            if(item.index<0)continue;
+        auto resolve=[&](covers::Track& item){
+            if(item.index<0)return;
             auto path=catalog->file(item.index).path;
             item.path=audition::decode(std::string(path).c_str());
-        }
-        covers::galleryViewport(visible);
+        };
+        for(auto& item:visible)resolve(item);
+        auto upcoming=visible;
+        // Visible tiles have priority, then one adjacent row in each direction.
+        for(int i=last;i<std::min(last+columns,int(paths.size()));++i)upcoming.push_back(paths[i]);
+        for(int i=std::max(0,first-columns);i<first;++i)upcoming.push_back(paths[i]);
+        for(auto i=visible.size();i<upcoming.size();++i)resolve(upcoming[i]);
+        covers::galleryViewport(upcoming);
         tiles.clear();
         refresh();
         InvalidateRect(panel,nullptr,FALSE);
@@ -233,6 +286,11 @@ void Viewport::extent(HWND panel,int pixels){
     si.nMax=limit+height-1;
     si.nPage=height;
     si.nPos=offset;
+    SCROLLINFO old{sizeof(old),SIF_RANGE|SIF_PAGE|SIF_POS};
+    if(GetScrollInfo(panel,SB_VERT,&old) && old.nMax==si.nMax && old.nPage==si.nPage){
+        if(old.nPos==si.nPos)return;
+        si.fMask=SIF_POS;
+    }
     SetScrollInfo(panel,SB_VERT,&si,TRUE);
 #else
     (void)panel;
@@ -493,9 +551,16 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
         paint(h,HDC(w),area);
         return 0;
     }
+    // SS_NOTIFY returns HTCLIENT even over the non-client scroll bar.
+    // Keep the host's themed bar, but let Windows hit-test and track it.
+    if(h==pane.panel && (msg==WM_NCHITTEST || msg==WM_NCLBUTTONDOWN))
+        return DefWindowProcW(h,msg,w,l);
     if(msg==WM_VSCROLL && h==pane.panel){
         SCROLLINFO si{sizeof(si),SIF_TRACKPOS};
-        GetScrollInfo(h,SB_VERT,&si);
+        // WM_VSCROLL only carries the low 16 bits. Use the full native
+        // track position for galleries taller than 65535 pixels.
+        if(!GetScrollInfo(h,SB_VERT,&si) || LOWORD(si.nTrackPos)!=HIWORD(w))
+            si.nTrackPos=HIWORD(w);
         switch(LOWORD(w)){
             case SB_LINEUP:scrollTo(view().offset-40);break;
             case SB_LINEDOWN:scrollTo(view().offset+40);break;
@@ -600,6 +665,10 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         return 0;
     }
     if(msg==WM_LBUTTONUP || msg==WM_CAPTURECHANGED){
+#ifdef _WIN32
+        if(!pane.dragging && metadata.pressed<0 && pane.pressed.empty())
+            return DefSubclassProc(h,msg,w,l);
+#endif
         int field=-1;
         if(h==pane.panel && showMetadata && msg==WM_LBUTTONUP && metadata.pressed>=0 &&
            metadata.hit(GET_X_LPARAM(l),GET_Y_LPARAM(l))==metadata.pressed)field=metadata.pressed;

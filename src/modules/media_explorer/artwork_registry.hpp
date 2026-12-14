@@ -18,6 +18,7 @@ struct Registry {
     std::filesystem::file_time_type modified{};
     std::uintmax_t bytes{};
     std::unordered_set<Key> live;
+    std::vector<std::filesystem::path> databases;
 
     bool unchanged() const {
         std::error_code ec;
@@ -72,6 +73,8 @@ struct Registry {
             // Protect both relative database shortcuts and explicit file paths.
             live.insert(databaseScope(root/"MediaDB"/name.filename()));
             if(name.is_absolute())live.insert(databaseScope(name));
+            if(name.is_absolute() || !name.has_parent_path())
+                databases.push_back(name.is_absolute()?name:root/"MediaDB"/name);
         }
         if(!file.eof() || file.bad() || count<0 || slots.size()!=size_t(count))return false;
         for(int i=0;i<count;++i)if(!slots.count(i))return false;

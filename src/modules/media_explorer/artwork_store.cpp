@@ -121,6 +121,8 @@ struct Store::Impl {
              "CREATE TABLE IF NOT EXISTS thumbs(seq INTEGER PRIMARY KEY,art INTEGER UNIQUE,"
              "w INTEGER,h INTEGER,pixels BLOB);"
              "CREATE TABLE IF NOT EXISTS layouts(scope INTEGER PRIMARY KEY,sort INTEGER,ids BLOB);"
+             "CREATE TABLE IF NOT EXISTS galleries(scope INTEGER,sort INTEGER,revision INTEGER,"
+             "sample INTEGER,total INTEGER,complete INTEGER,tiles BLOB,PRIMARY KEY(scope,sort)) WITHOUT ROWID;"
              "CREATE TABLE IF NOT EXISTS cleanup(scope INTEGER PRIMARY KEY,missing_since INTEGER NOT NULL);");
     }
     // Scope zero belongs to ordinary folders and is never retired. Its row
@@ -164,7 +166,7 @@ struct Store::Impl {
                 key=next.number(0);
             }
         }
-        Statement layouts(*api,db,"SELECT scope FROM layouts");
+        Statement layouts(*api,db,"SELECT scope FROM layouts UNION SELECT scope FROM galleries");
         while(layouts.next())consider(layouts.number(0));
         std::vector<Key> recovered;
         Statement pending(*api,db,"SELECT scope,missing_since FROM cleanup WHERE scope<>0");
@@ -195,6 +197,8 @@ struct Store::Impl {
         if(left.next())return;
         Statement layout(*api,db,"DELETE FROM layouts WHERE scope=?");
         layout.bind(1,key);layout.write();
+        Statement gallery(*api,db,"DELETE FROM galleries WHERE scope=?");
+        gallery.bind(1,key);gallery.write();
         forget(key);
         job.expired.pop_back();
     }
@@ -343,10 +347,14 @@ Order Store::prepare(const Catalog& catalog,Key sort,const std::function<bool()>
     auto& s=*impl;
     try{
         s.scope=catalog.scope;
-        Statement order(*s.api,s.db,"SELECT ids FROM layouts WHERE scope=? AND sort=?");
-        order.bind(1,s.scope);order.bind(2,sort);
+        // A manual scan only knows FILE order. It can seed the first
+        // native view, but must pass the same UI probes as a saved layout.
+        Statement order(*s.api,s.db,"SELECT ids,sort FROM layouts WHERE scope=? AND sort IN (?,?)");
+        order.bind(1,s.scope);order.bind(2,sort);order.bind(3,fileOrder);
         std::vector<Key> old;
-        if(order.next()){
+        bool provisional=false;
+        if(sort!=fileOrder && order.next()){
+            provisional=order.number(1)==fileOrder;
             auto n=order.size(0);
             if(n>0 && n<=16000000 && n%sizeof(Key)==0 && order.blob(0)){
                 old.resize(n/sizeof(Key));
@@ -394,6 +402,7 @@ Order Store::prepare(const Catalog& catalog,Key sort,const std::function<bool()>
         }
         if(old.empty())return {};
         Order plan;
+        plan.provisional=provisional;
         plan.retained.reserve(old.size());
         for(Key id:old){
             auto it=current.find(id);
@@ -407,12 +416,93 @@ Order Store::prepare(const Catalog& catalog,Key sort,const std::function<bool()>
         return plan;
     }catch(...){s.fail();return {};}
 }
+// A single SQLite row publishes the whole deduplicated view atomically.
+// Store UTF-8 representative paths so thumbnails and clicks can work before
+// the host's file index is ready, including a view with zero covers.
+bool Store::saveSnapshot(const View& view,const std::vector<CoverRef>& tiles,bool complete){
+    flush();
+    if(!available() || !view.database.scope || !view.database.revision ||
+       view.count<0 || tiles.size()>size_t(view.count))return false;
+    auto& s=*impl;
+    try{
+        std::string data;
+        auto put=[&](Key k){data.append(reinterpret_cast<const char*>(&k),sizeof(k));};
+        put(tiles.size());
+        for(auto& t:tiles){
+            if(!t.id || !t.art || t.path.empty() || t.path.size()>131072)return false;
+            put(t.id);put(t.art);put(t.path.size());data.append(t.path);
+            if(data.size()>256*1024*1024)return false;
+        }
+        s.exec("BEGIN IMMEDIATE");
+        if(view.sort==fileOrder){
+            // A forced reread may change the image even when FILE is unchanged.
+            Statement stale(*s.api,s.db,"DELETE FROM galleries WHERE scope=?");
+            stale.bind(1,view.database.scope);stale.write();
+        }
+        Statement save(*s.api,s.db,"INSERT OR REPLACE INTO galleries VALUES(?,?,?,?,?,?,?)");
+        save.bind(1,view.database.scope);save.bind(2,view.sort);
+        save.bind(3,view.database.revision);save.bind(4,view.sample);
+        save.bind(5,view.count);save.bind(6,complete);
+        save.data(7,data.data(),int(data.size()));save.write();
+        s.exec("COMMIT");
+        return true;
+    }catch(...){s.fail();return false;}
+}
+bool Store::indexed(DatabaseStamp stamp){
+    if(!available())return false;
+    auto& s=*impl;
+    try{
+        Statement known(*s.api,s.db,"SELECT 1 FROM galleries WHERE scope=? AND revision=? AND complete=1 LIMIT 1");
+        known.bind(1,stamp.scope);known.bind(2,stamp.revision);
+        return known.next();
+    }catch(...){return false;}
+}
+std::optional<Snapshot> Store::snapshot(const View& view){
+    if(!available() || !view.database.scope || !view.database.revision)return {};
+    auto& s=*impl;
+    try{
+        Statement load(*s.api,s.db,"SELECT sample,complete,tiles,sort FROM galleries "
+            "WHERE scope=? AND sort IN (?,?) AND revision=? AND total=? ORDER BY sort DESC");
+        load.bind(1,view.database.scope);load.bind(2,view.sort);load.bind(3,fileOrder);
+        load.bind(4,view.database.revision);load.bind(5,view.count);
+        while(load.next()){
+            if(load.number(3)!=fileOrder && load.number(0)!=view.sample)continue;
+            Snapshot result;
+            result.exact=load.number(1) && load.number(3)==view.sort;
+            const auto* p=static_cast<const char*>(load.blob(2));
+            const auto n=load.size(2);
+            if(!p || n<8 || n>256*1024*1024)return {};
+            std::string_view data(p,n);
+            auto take=[&](){
+                Key k=0;
+                if(data.size()>=sizeof(k)){
+                    std::memcpy(&k,data.data(),sizeof(k));
+                    data.remove_prefix(sizeof(k));
+                }
+                return k;
+            };
+            auto count=take();
+            if(count>Key(view.count) || count>data.size()/25)return {};
+            result.tiles.reserve(size_t(count));
+            for(Key i=0;i<count;++i){
+                auto id=take(),art=take(),length=take();
+                if(!id || !art || !length || length>131072 || length>data.size())return {};
+                result.tiles.push_back({id,art,std::string(data.substr(0,length))});
+                data.remove_prefix(length);
+            }
+            if(!data.empty())return {};
+            return result;
+        }
+    }catch(...){/* A missing snapshot must not disable the underlying cache. */}
+    return {};
+}
 void Store::saveOrder(Key scope,Key sort,const std::vector<Key>& ids){
     flush();
     if(!available() || ids.empty() || ids.size()>2000000)return;
     auto& s=*impl;
     try{
-        Statement save(*s.api,s.db,"INSERT OR REPLACE INTO layouts VALUES(?,?,?)");
+        Statement save(*s.api,s.db,sort==fileOrder?
+            "INSERT OR IGNORE INTO layouts VALUES(?,?,?)":"INSERT OR REPLACE INTO layouts VALUES(?,?,?)");
         save.bind(1,scope);save.bind(2,sort);save.data(3,ids.data(),int(ids.size()*sizeof(Key)));
         save.write();
     }catch(...){s.fail();}

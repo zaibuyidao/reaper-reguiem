@@ -13,6 +13,7 @@
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
+#include "artwork_menu.hpp"
 #include "preview_io.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
@@ -213,7 +214,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==rightSidebarId || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==rightSidebarId || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isMinimumCommand(id) || isGapCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -309,7 +310,7 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
-        ucs_menu::append(menu) &&
+        artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -438,7 +439,7 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         const auto& msg=*reinterpret_cast<const MSG*>(l);
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
-            for(auto menu:{ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
+            for(auto menu:{artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
                            minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
                 int item=MenuItemFromPoint(nullptr,menu,msg.pt);
@@ -681,6 +682,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return result;
     }
     if(m==WM_DESTROY) sizes::detach();
+    if(m==WM_COMMAND && !l && artwork_menu::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && ucs_menu::command(h,UINT(w))){
         ucs_menu::checks(waveformMenu);
         return 0;
@@ -813,7 +815,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         else {
             const auto menu=reinterpret_cast<HMENU>(l);
             const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu || menu==minimumMenu(explorerPopup.checkboxMenu)
-                || menu==gapMenu(explorerPopup.checkboxMenu) || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
+                || menu==gapMenu(explorerPopup.checkboxMenu) || menu==artwork_menu::submenu(explorerPopup.checkboxMenu)
+                || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::languageMenu(explorerPopup.checkboxMenu));
             explorerPopup.selectedCommand=ours && !(HIWORD(w)&MF_POPUP) && isRequiemCommand(LOWORD(w)) ? LOWORD(w) : 0;
         }
@@ -1095,6 +1098,7 @@ void toggleColumn(ExtraColumn& c) {
 
 void media::service(){tick();}
 void media::shutdown(){
+    artwork_menu::shutdown();
     detach(); sidebar::shutdown(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
