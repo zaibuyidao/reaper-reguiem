@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.25
+
+- Fixed artwork index updates and rebuilds failing when Media Explorer shortcuts include empty, missing or stale entries.
+
 ## 0.0.24
 
 - The Artwork tab restores the saved cover list when you revisit a database. Changes are processed in the background.

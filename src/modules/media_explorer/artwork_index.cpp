@@ -3,6 +3,7 @@
 #include "artwork_store.hpp"
 #include "files.hpp"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -27,6 +28,15 @@ struct Indexer {
             wake.wait(lock,[&]{return !paused || cancelled;});
         }
         return !cancelled;
+    }
+    bool readDatabases(Registry& registry){
+        // REAPER may be rewriting the configuration as the menu closes.
+        // Retry on this worker only, including the check before publishing.
+        for(int attempt=0;attempt<3 && !cancelled;++attempt){
+            if(attempt)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if(registry.readForIndex(config,root))return true;
+        }
+        return false;
     }
     bool update(const fs::path& file,const Registry& registry,bool rebuild,const ReadCover& read){
         Key scope=databaseScope(file);
@@ -84,7 +94,8 @@ struct Indexer {
         if(!checkpoint() || revision()!=stamp.revision)return false;
         if(!registry.unchanged()){
             Registry now;
-            if(!now.read(config,root) || !now.live.count(scope))return false;
+            if(!readDatabases(now) ||
+               std::find(now.databases.begin(),now.databases.end(),file)==now.databases.end())return false;
         }
         // Keep a previous complete gallery if a drive went offline mid-job.
         if(errors && store.indexed(stamp))return false;
@@ -98,7 +109,7 @@ struct Indexer {
         silence::backgroundPriority();
         Registry registry;
         if(!withReader)return "Artwork indexing is unavailable.";
-        if(!registry.read(config,root))return "Cannot read the Media Explorer database list.";
+        if(!readDatabases(registry))return "Cannot read saved Media Explorer shortcuts. Please retry.";
         std::vector<fs::path> files;
         std::unordered_set<Key> scopes;
         for(auto& path:registry.databases)

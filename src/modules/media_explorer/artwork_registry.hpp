@@ -4,6 +4,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <unordered_set>
 
 namespace covers {
@@ -26,6 +27,17 @@ struct Registry {
                std::filesystem::file_size(ini,ec)==bytes && !ec;
     }
     bool read(const std::filesystem::path& config,const std::filesystem::path& root){
+        return parse(config,root,true);
+    }
+    // Indexing only needs positive matches. Never use a partial list as
+    // evidence that another database was removed from Media Explorer.
+    bool readForIndex(const std::filesystem::path& config,const std::filesystem::path& root){
+        return parse(config,root,false);
+    }
+private:
+    bool parse(const std::filesystem::path& config,const std::filesystem::path& root,bool strict){
+        live.clear();
+        databases.clear();
         if(config.empty() || root.empty())return false;
         ini=config;
         std::error_code ec;
@@ -36,7 +48,17 @@ struct Registry {
         std::ifstream file(ini,std::ios::binary);
         bool section=false,found=false;
         int count=-1;
-        std::unordered_set<int> slots;
+        std::map<int,std::string> slots;
+        auto trim=[](std::string_view text){
+            auto start=text.find_first_not_of(" \t");
+            if(start==text.npos)return std::string_view{};
+            return text.substr(start,text.find_last_not_of(" \t")-start+1);
+        };
+        auto lower=[](std::string_view text){
+            std::string result(text);
+            for(auto& c:result)if(c>='A' && c<='Z')c+='a'-'A';
+            return result;
+        };
         auto number=[](std::string_view text){
             int n{};
             auto end=text.data()+text.size();
@@ -46,39 +68,58 @@ struct Registry {
         for(std::string line;std::getline(file,line);){
             if(!line.empty() && line.back()=='\r')line.pop_back();
             if(line.compare(0,3,"\xef\xbb\xbf")==0)line.erase(0,3);
-            if(line.empty())continue;
-            if(line.front()=='['){
-                section=line==media::explorerSection;
-                if(section && found)return false;
+            auto text=trim(line);
+            if(text.empty())continue;
+            if(text.front()=='['){
+                section=lower(text)==media::explorerSection;
+                if(section && found && strict)return false;
                 found|=section;
                 continue;
             }
             if(!section)continue;
-            std::string_view text=line;
-            if(text.substr(0,12)=="NbShortcuts="){
-                if(count!=-1 || (count=number(text.substr(12)))<0)return false;
+            auto eq=text.find('=');
+            auto key=lower(trim(text.substr(0,eq)));
+            auto value=eq==text.npos?std::string_view{}:trim(text.substr(eq+1));
+            if(key=="nbshortcuts"){
+                int n=value.empty()?-1:number(value);
+                if(strict && (count!=-1 || n<0))return false;
+                if(n>=0)count=n;
                 continue;
             }
-            if(text.substr(0,8)!="Shortcut" || text.size()<9 || text[8]<'0' || text[8]>'9')continue;
-            auto eq=text.find('=');
-            if(eq==text.npos || eq+1==text.size())return false;
-            int index=number(text.substr(8,eq-8));
-            if(index<0 || !slots.insert(index).second)return false;
-            auto value=line.substr(eq+1);
-            if(value.find('\0')!=value.npos)return false;
-            auto name=std::filesystem::u8path(value);
-            auto ext=name.extension().u8string();
-            for(auto& c:ext)if(c>='A' && c<='Z')c+=32;
-            if(ext!=".reaperfilelist")continue;
+            if(key.compare(0,8,"shortcut")!=0 || key.size()<9 || key[8]<'0' || key[8]>'9')continue;
+            int index=number(std::string_view(key).substr(8));
+            if(value.size()>=2 && value.front()=='"' && value.back()=='"')
+                value=value.substr(1,value.size()-2);
+            if(index<0 || value.empty() || value.find('\0')!=value.npos){
+                if(strict)return false;
+                continue;
+            }
+            if(!slots.emplace(index,value).second && strict)return false;
+        }
+        if(!file.eof() || file.bad() || !found || !unchanged())return false;
+        if(strict && (count<0 || slots.size()!=size_t(count)))return false;
+        // NbShortcuts may occur after the entries. Ignore stale slots past
+        // its boundary even when they still refer to real database files.
+        for(auto& [index,value]:slots){
+            if(count>=0 && index>=count){
+                if(strict)return false;
+                break;
+            }
+            auto dot=value.rfind('.');
+            if(dot==value.npos || lower(std::string_view(value).substr(dot))!=".reaperfilelist")continue;
+            std::filesystem::path name;
+            try{name=std::filesystem::u8path(value);}
+            catch(const std::exception&){
+                if(strict)return false;
+                continue;
+            }
             // Protect both relative database shortcuts and explicit file paths.
             live.insert(databaseScope(root/"MediaDB"/name.filename()));
             if(name.is_absolute())live.insert(databaseScope(name));
             if(name.is_absolute() || !name.has_parent_path())
                 databases.push_back(name.is_absolute()?name:root/"MediaDB"/name);
         }
-        if(!file.eof() || file.bad() || count<0 || slots.size()!=size_t(count))return false;
-        for(int i=0;i<count;++i)if(!slots.count(i))return false;
-        return unchanged();
+        return true;
     }
 };
 }
