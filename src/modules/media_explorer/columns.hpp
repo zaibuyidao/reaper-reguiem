@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace media {
 // Logical subitems are appended after all REAPER columns. Only their display
@@ -31,20 +32,41 @@ inline std::array<ExtraColumn,2> extras{{
 }};
 inline auto& waveform=extras[0];
 inline auto& artwork=extras[1];
+// Only persistent columns belong in the Show menus. A view can register
+// additional columns with stable addresses for the native header markers.
+inline auto listColumns=[]{
+    std::vector<ExtraColumn*> columns;
+    for(auto& column:extras)columns.push_back(&column);
+    return columns;
+}();
+inline void registerViewColumn(ExtraColumn& column){
+    if(std::find(listColumns.begin(),listColumns.end(),&column)==listColumns.end())
+        listColumns.push_back(&column);
+}
+inline void unregisterViewColumn(ExtraColumn& column){
+    auto it=std::find(listColumns.begin()+extras.size(),listColumns.end(),&column);
+    if(it!=listColumns.end())listColumns.erase(it);
+}
 inline bool fileGrid{};
 
-inline bool anyColumn(){return std::any_of(extras.begin(),extras.end(),[](auto& c){return c.index>=0;});}
+inline bool anyColumn(){return std::any_of(listColumns.begin(),listColumns.end(),[](auto c){return c->index>=0;});}
 inline ExtraColumn* extensionAt(int index){
-    if(index>=0)for(auto& c:extras)if(c.index==index)return &c;
+    if(index>=0)for(auto c:listColumns)if(c->index==index)return c;
     return nullptr;
+}
+template<class Matches>
+inline bool columnsMatch(Matches matches){
+    for(auto c:listColumns)if(c->hidden?c->index>=0:!matches(*c))return false;
+    return true;
 }
 inline void loadColumns(const char* (*read)(const char*,const char*)) {
     auto value=[&](const char* key,int fallback) {
-        auto s=read?read("Requiem",key):nullptr;
+        auto s=read && key?read("Requiem",key):nullptr;
         return s && *s?std::atoi(s):fallback;
     };
     fileGrid=value(fileGridKey,0)!=0;
-    for(auto& c:extras) {
+    for(auto column:listColumns) {
+        auto& c=*column;
         c.hidden=value(c.visibilityKey,c.initiallyHidden)!=0;
         c.width=value(c.widthKey,c.initialWidth);
         if(c.width<16 || c.width>1600)c.width=c.initialWidth;
@@ -52,9 +74,10 @@ inline void loadColumns(const char* (*read)(const char*,const char*)) {
     }
 }
 inline auto insertionOrder() {
-    std::array<ExtraColumn*,extras.size()> result{};
-    for(size_t i=0;i<extras.size();++i)result[i]=&extras[i];
-    std::stable_sort(result.begin(),result.end(),[](auto a,auto b){return a->position<b->position;});
+    auto result=listColumns;
+    // View columns are inserted last, without shifting saved positions.
+    std::stable_sort(result.begin(),result.begin()+extras.size(),
+                     [](auto a,auto b){return a->position<b->position;});
     return result;
 }
 // Native Media Explorer "Image" metadata. Use its existing comparator, so

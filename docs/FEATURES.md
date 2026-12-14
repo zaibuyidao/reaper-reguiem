@@ -77,6 +77,16 @@ Search the UCS tree in English or the selected language to filter both levels. A
 
 The tag bar shows one **CatID** or **Category** tag. Selecting another entry replaces it. The main search box stays available for keywords. Click **×** on the tag to remove the UCS filter while retaining the path and keywords. **Clear** and **Fold** affect only the sidebar.
 
+### Similarity search
+
+1. Open an audio database in Media Explorer and select **Similarity** at the bottom of the left sidebar. Drop one or more reference files onto the tab or click **Add audio...**.
+2. Similarity requires 64-bit Python 3.10, 3.11, or 3.12. **Setup** shows the detected version and offers a Python 3.12 download. Confirm CLAP installation and indexing of the current database. Setup downloads dependencies and a model of about 1.86 GB. Allow several GB of free space. Audio stays on your computer. The environment and index live in `Requiem/Data/Similarity` under the REAPER resource directory.
+3. Click a reference to switch results. At the bottom of the waveform, the play button switches to pause during playback. Use the stop button to reset the position. The timer and progress bar follow playback. Use **×** to remove a reference or **Clear** to remove all references. Ctrl-click or Shift-click to select multiple references. Use the match dropdown to choose **Match any** for the highest score across references or **Match all** for the lowest. On macOS, use the corresponding system modifier keys.
+4. Search the current database by default, a specific database, or all indexed databases. The native list shows the top 100 matches by descending cosine similarity, expressed as a percentage. You can also choose 50, 200, or 500 results. Selected reference files are excluded. Search tags further filter these results.
+5. Remove the **Similarity** tag to return to the original list, or click **Clear** to also remove all references. Results are a temporary view. Return to the original list before editing source database metadata.
+
+**Setup** lets you select Python manually, install or repair CLAP, view logs, and choose a compute device. CPU is the default. GPU acceleration requires compatible hardware and drivers. **Requiem → Similarity** offers current or all-database updates, a full rebuild, and cancellation. The first scan of a large library can take time. After cancelling, run an update to reuse saved work. Searches check for database changes. Run an update manually if only the files on disk changed.
+
 ### My Computer (Windows)
 
 Click **My Computer** to list drives in REAPER’s file list. **Requiem → Show drives under My Computer** is on by default and adds an arrow beside the shortcut. Click the arrow to expand or collapse the drive tree without changing the current folder.

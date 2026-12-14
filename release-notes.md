@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.28
+
+- Drop reference audio onto **Similarity** to find similar sounds in the current database, a specific database, or all indexed databases. Browse and preview ranked matches in the native file list.
+- Added guided local CLAP setup, background incremental indexing, and commands to update or rebuild all database indexes.
+
 ## 0.0.27
 
 - **Skip silence during preview** shades the pauses it skips. The shading adapts to the waveform background.

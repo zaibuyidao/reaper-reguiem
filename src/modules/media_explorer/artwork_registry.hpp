@@ -20,6 +20,12 @@ struct Registry {
     std::uintmax_t bytes{};
     std::unordered_set<Key> live;
     std::vector<std::filesystem::path> databases;
+    std::map<std::filesystem::path,std::string> titles;
+
+    std::string title(const std::filesystem::path& file) const {
+        auto it=titles.find(file);
+        return it!=titles.end()?it->second:"DB: "+file.stem().u8string();
+    }
 
     bool unchanged() const {
         std::error_code ec;
@@ -38,6 +44,7 @@ private:
     bool parse(const std::filesystem::path& config,const std::filesystem::path& root,bool strict){
         live.clear();
         databases.clear();
+        titles.clear();
         if(config.empty() || root.empty())return false;
         ini=config;
         std::error_code ec;
@@ -48,7 +55,7 @@ private:
         std::ifstream file(ini,std::ios::binary);
         bool section=false,found=false;
         int count=-1;
-        std::map<int,std::string> slots;
+        std::map<int,std::string> slots,labels;
         auto trim=[](std::string_view text){
             auto start=text.find_first_not_of(" \t");
             if(start==text.npos)return std::string_view{};
@@ -86,15 +93,22 @@ private:
                 if(n>=0)count=n;
                 continue;
             }
-            if(key.compare(0,8,"shortcut")!=0 || key.size()<9 || key[8]<'0' || key[8]>'9')continue;
-            int index=number(std::string_view(key).substr(8));
+            if(key.compare(0,8,"shortcut")!=0 || key.size()<9)continue;
+            // ShortcutT<n> is the sidebar caption for Shortcut<n>. These
+            // records can be out of order and do not count as shortcuts.
+            bool titleKey=key[8]=='t';
+            if(titleKey && strict)continue;
+            size_t first=titleKey?9:8;
+            if(first>=key.size() || key[first]<'0' || key[first]>'9')continue;
+            int index=number(std::string_view(key).substr(first));
             if(value.size()>=2 && value.front()=='"' && value.back()=='"')
                 value=value.substr(1,value.size()-2);
             if(index<0 || value.empty() || value.find('\0')!=value.npos){
                 if(strict)return false;
                 continue;
             }
-            if(!slots.emplace(index,value).second && strict)return false;
+            if(titleKey)labels[index]=value;
+            else if(!slots.emplace(index,value).second && strict)return false;
         }
         if(!file.eof() || file.bad() || !found || !unchanged())return false;
         if(strict && (count<0 || slots.size()!=size_t(count)))return false;
@@ -116,8 +130,11 @@ private:
             // Protect both relative database shortcuts and explicit file paths.
             live.insert(databaseScope(root/"MediaDB"/name.filename()));
             if(name.is_absolute())live.insert(databaseScope(name));
-            if(name.is_absolute() || !name.has_parent_path())
+            if(name.is_absolute() || !name.has_parent_path()){
                 databases.push_back(name.is_absolute()?name:root/"MediaDB"/name);
+                auto label=labels.find(index);
+                if(label!=labels.end())titles.emplace(databases.back(),label->second);
+            }
         }
         return true;
     }

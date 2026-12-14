@@ -7,6 +7,7 @@ Requiem is a native REAPER extension for browsing, previewing, and arranging aud
 ## Core features
 
 - View waveforms and embedded cover art in the file list and preview pane.
+- Find similar sounds in Media Explorer databases using local CLAP audio search.
 - Skip silence during preview and drag individual audio segments into the arrange view.
 - Adjust the file list row height and the text size of the file list and sidebar.
 
@@ -37,5 +38,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 cmake --install build --config Release --prefix stage
 ```
+
+Similarity is included by default. To omit the tab, menu and local CLAP worker, add `-DREQUIEM_ENABLE_SIMILARITY=OFF` to the first command.
 
 The extension is written to `stage/UserPlugins`. See the [build workflow](.github/workflows/build.yml) for platform-specific configuration.

@@ -4,6 +4,7 @@
 #include <uxtheme.h>
 #endif
 #include "sidebar.hpp"
+#include "similarity.hpp"
 #include "sidebar_tabs.hpp"
 #include "sizes.hpp"
 #include "search_tags.hpp"
@@ -30,7 +31,7 @@ std::future<ucs::DownloadResult> downloading;
 ucs::Catalog catalog;
 struct Sidebar {
     HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{};
-    bool open{},arranging{},ready{},populated{},updating{},filtered{};
+    bool open{},similar{},arranging{},ready{},populated{},updating{},filtered{};
     int bottom{},inset{},height{},width{},bar{};
     std::string query;
 #ifdef _WIN32
@@ -79,7 +80,7 @@ accelerator_register_t accelerator{editKey,true,nullptr};
 int tabGap(int bar){return std::max(3,bar/7);}
 int tabSpace(int bar){return bar+2*tabGap(bar);}
 void frame(HDC dc,RECT r){
-    if(!side.open || !side.bar)return;
+    if((!side.open && !side.similar) || !side.bar)return;
     r.bottom-=tabSpace(side.bar);
     if(r.bottom<=1 || r.right<=1)return;
 #ifdef _WIN32
@@ -225,11 +226,14 @@ void populate(){
     side.populated=true;
     side.updating=false;
 }
-void selectPage(bool open){
-    if(side.open==open)return;
+void selectPage(int page){
+    bool open=page==1;
+    if(side.open==open && side.similar==(page==2))return;
+    side.similar=page==2;
     side.open=open;
     side.width=0;
     relayout();
+    if(side.similar)return;
     if(!open){
         InvalidateRect(side.native,nullptr,TRUE);
         SetFocus(side.native);
@@ -341,7 +345,7 @@ LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
-        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs)==1);return 0;}
+        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs));return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED){
             auto event=reinterpret_cast<NMTREEVIEW*>(l);
@@ -404,7 +408,7 @@ bool create(){
         SetWindowLongPtr(side.native,GWL_STYLE,style|WS_CLIPSIBLINGS);
         side.clipAdded=true;
     }
-    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open);
+    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open,similarity::tabLabel);
     side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL);
     side.clear=child(clearId,L"Button",L"Clear",WS_TABSTOP);
     side.fold=child(foldId,L"Button",L"Fold",WS_TABSTOP);
@@ -419,7 +423,7 @@ bool create(){
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
-        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs)==1);return 0;}
+        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs));return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED)
             activate(reinterpret_cast<NMTREEVIEW*>(l)->itemNew.hItem);
@@ -439,7 +443,7 @@ bool create(){
     side.panel=SWELL_CreateDialog(nullptr,nullptr,side.owner,(DLGPROC)proc,0);
     if(!side.panel)return false;
     SetWindowLong(side.panel,GWL_ID,panelId);
-    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open);
+    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open,similarity::tabLabel);
     SWELL_MakeSetCurParms(1,1,0,0,side.panel,false,false);
     side.edit=SWELL_MakeEditField(editId,0,0,80,24,0);
     side.clear=SWELL_MakeButton(0,"Clear",clearId,80,0,50,24,0);
@@ -463,6 +467,7 @@ void layoutControls(int width,int height,int bar){
     place(side.tabs,0,tabTop,width,bar);
     show(side.tabs,true);
     InvalidateRect(side.panel,nullptr,TRUE);
+    similarity::layout(side.panel,side.similar,width-2,height-tabSpace(bar)-2,bar);
     for(auto h:{side.edit,side.clear,side.fold})show(h,side.open);
     if(!side.open){
         show(side.tree,false);
@@ -590,7 +595,7 @@ void relayout(){
     int edge=visible?side.inset:bottom;
     if(edge!=r.bottom)place(side.native,r.left,r.top,width,edge-r.top);
     if(visible){
-        int top=side.open?r.top:edge;
+        int top=(side.open || side.similar)?r.top:edge;
         auto old=bounds(side.panel);
         if(old.left!=r.left || old.top!=top || old.right!=r.right || old.bottom!=bottom)
             SetWindowPos(side.panel,HWND_TOP,r.left,top,width,bottom-top,SWP_NOACTIVATE|SWP_NOCOPYBITS);
@@ -605,6 +610,11 @@ void relayout(){
     side.arranging=false;
 }
 
+void showSimilarity(){
+    if(!side.tabs)return;
+    TabCtrl_SetCurSel(side.tabs,2);
+    selectPage(2);
+}
 void update(HWND explorer){
     auto tree=GetDlgItem(explorer,1000);
     if(side.owner!=explorer || side.native!=tree)detach();
@@ -644,6 +654,7 @@ void detach(){
 #ifdef _WIN32
     watchEdit(false);
 #endif
+    similarity::detach();
     sizes::setUcsTree(nullptr);
     if(side.panel && IsWindow(side.panel))DestroyWindow(side.panel);
     if(side.inset && side.native && IsWindow(side.native)){
@@ -663,6 +674,7 @@ void shutdown(){
     host=nullptr;
 #endif
     detach();
+    similarity::shutdown();
     if(pending.valid())pending.wait();
     if(downloading.valid())downloading.wait();
 }

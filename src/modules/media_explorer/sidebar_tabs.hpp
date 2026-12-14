@@ -3,7 +3,7 @@
 
 namespace media::sidebar_tabs {
 // Project Settings uses a single row of standard tabs sized to their labels.
-inline HWND create(HWND parent,int id,const char* first,const char* second,bool selectSecond){
+inline HWND create(HWND parent,int id,const char* first,const char* second,bool selectSecond,const char* third=nullptr){
 #ifdef _WIN32
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_TAB_CLASSES};
     InitCommonControlsEx(&controls);
@@ -18,8 +18,8 @@ inline HWND create(HWND parent,int id,const char* first,const char* second,bool 
     auto tabs=SWELL_MakeControl("",id,"SysTabControl32",0,0,0,180,24,0);
     if(!tabs)return nullptr;
 #endif
-    const char* labels[]={first,second};
-    for(int i=0;i<2;++i){
+    const char* labels[]={first,second,third};
+    for(int i=0;i<(third?3:2);++i){
 #ifdef _WIN32
         TCITEMA item{};
 #else

@@ -64,8 +64,10 @@ void hover(int i){
     hovered=i;
     if(panel)InvalidateRect(panel,nullptr,FALSE);
 }
+ResultTag resultTag;
 void refresh(){
     tags.clear();
+    if(resultTag.dismiss)tags.push_back({resultTag.label});
     if(!active.path.empty())tags.push_back({L"Pathname: "+active.path,true});
     if(!active.ucs.label.empty())tags.push_back({active.ucs.label});
     if(!active.metadata.label.empty())tags.push_back({active.metadata.label});
@@ -182,6 +184,7 @@ void openFolders(){
     filterFolder(owner,path);
 }
 void removeTag(int index){
+    if(resultTag.dismiss && index--==0){resultTag.dismiss();return;}
     auto next=active;
     next.remove(index);
     apply(std::move(next),true);
@@ -660,6 +663,14 @@ void relayout(){
     }else if(IsWindowVisible(panel))ShowWindow(panel,SW_HIDE);
     arranging=false;
 }
+bool hasResultView(){return resultTag.dismiss!=nullptr;}
+void setResultTag(ResultTag tag,bool keepFilters){
+    resultTag=std::move(tag);
+    refresh();
+    if(!keepFilters || !owner || !box || !featureEnabled)return;
+    if(!scopeLocation.empty())scopeLocation=rows->location();
+    if(!active.query().empty())apply(active,true);
+}
 void submitted(){if(box && !applying)commit=true;}
 bool command(WPARAM command){
     if(!featureEnabled || !box || applying)return false;
@@ -785,6 +796,7 @@ void update(HWND explorer){
     }
 #endif
     if(applying)return;
+    if(initial)refresh();
     auto query=rows->search();
     if(!scopeLocation.empty() && scopeLocation!=rows->location()){
         // Folder and UCS selections belong to a specific database.
@@ -871,6 +883,7 @@ void detach(){
     commit=editing=arranging=restoreLeading=refreshScope=false;
 }
 void shutdown(){
+    resultTag={};
     listenForEnter(false);
     host=nullptr;
     saveSetting=nullptr;

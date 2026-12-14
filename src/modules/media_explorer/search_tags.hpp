@@ -16,6 +16,13 @@ void update(HWND explorer);
 void relayout();
 bool command(WPARAM command);
 void submitted();
+// A temporary list may supply a leading tag independent of the search filters.
+struct ResultTag {
+    std::wstring label;
+    void (*dismiss)(){};
+};
+void setResultTag(ResultTag tag,bool keepFilters=true);
+bool hasResultView();
 bool filterMetadata(HWND explorer,int searchField,bool needsPath,
                     const std::wstring& label,const std::wstring& expression);
 void filterFolder(HWND explorer,const std::wstring& folder);

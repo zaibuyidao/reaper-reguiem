@@ -14,6 +14,7 @@
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "artwork_menu.hpp"
+#include "similarity.hpp"
 #include "preview_io.hpp"
 #include "sizes.hpp"
 #include "module.hpp"
@@ -146,7 +147,8 @@ void forgetRows() {
 
 void rememberOrder() {
     if(!setSetting || !list)return;
-    for(auto& c:extras)if(tagged(c,c.index)) {
+    for(auto column:listColumns)if(tagged(*column,column->index)) {
+        auto& c=*column;
         HDITEMW item{};item.mask=HDI_ORDER;
         if(Header_GetItem(header(),c.index,&item) && item.iOrder>=0 && item.iOrder!=c.lastPosition) {
             c.position=c.lastPosition=item.iOrder;
@@ -164,9 +166,9 @@ void removeColumns() {
         rememberOrder();
         // A native rebuild can move the subitems. Only delete tagged headers.
         for(int i=Header_GetItemCount(header())-1;i>=0;--i)
-            for(auto& c:extras)if(tagged(c,i)){ListView_DeleteColumn(list,i);break;}
+            for(auto c:listColumns)if(tagged(*c,i)){ListView_DeleteColumn(list,i);break;}
     }
-    for(auto& c:extras)c.index=c.lastPosition=-1;
+    for(auto c:listColumns)c->index=c->lastPosition=-1;
     if(list && addedListStyles)ListView_SetExtendedListViewStyleEx(list,addedListStyles,0);
     addedListStyles=0;
     clearPress();lastPlayedClick={};forgetRows();
@@ -197,8 +199,8 @@ bool addColumns() {
     }
     if(ok && anyColumn())ok=ListView_SetColumnOrderArray(list,count,order.data())!=FALSE;
     if(ok && anyColumn()){
-        for(auto& c:extras)if(c.index>=0)
-            c.lastPosition=int(std::find(order.begin(),order.end(),c.index)-order.begin());
+        for(auto c:listColumns)if(c->index>=0)
+            c->lastPosition=int(std::find(order.begin(),order.end(),c->index)-order.begin());
         constexpr DWORD styles=LVS_EX_HEADERDRAGDROP|LVS_EX_DOUBLEBUFFER;
         addedListStyles=styles&~ListView_GetExtendedListViewStyle(list);
         if(addedListStyles)ListView_SetExtendedListViewStyleEx(list,addedListStyles,addedListStyles);
@@ -217,7 +219,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==rightSidebarId || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==rightSidebarId || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -314,7 +316,7 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
-        artwork_menu::append(menu) && ucs_menu::append(menu) &&
+        similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -400,7 +402,7 @@ void addPopupWaveformMenu(HMENU menu) {
     if(explorerPopup.checkboxMenu){
         // The host offers "Move column" even for unknown subitems and uses
         // a null label for them. Never dispatch that native command for ours.
-        for(auto& c:extras)if(c.index>=0)DeleteMenu(menu,10040000+c.index,MF_BYCOMMAND);
+        for(auto c:listColumns)if(c->index>=0)DeleteMenu(menu,10040000+c->index,MF_BYCOMMAND);
         return;
     }
     // REAPER reuses the context menu across openings, even after redocking.
@@ -443,7 +445,7 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         const auto& msg=*reinterpret_cast<const MSG*>(l);
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
-            for(auto menu:{artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
+            for(auto menu:{similarity::submenu(explorerPopup.checkboxMenu),artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
                            gapMenu(explorerPopup.checkboxMenu),thresholdMenu(explorerPopup.checkboxMenu),
                            explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
@@ -687,6 +689,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return result;
     }
     if(m==WM_DESTROY) sizes::detach();
+    if(m==WM_COMMAND && !l && similarity::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && artwork_menu::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && ucs_menu::command(h,UINT(w))){
         ucs_menu::checks(waveformMenu);
@@ -824,6 +827,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             const auto menu=reinterpret_cast<HMENU>(l);
             const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu
                 || menu==gapMenu(explorerPopup.checkboxMenu) || menu==thresholdMenu(explorerPopup.checkboxMenu)
+                || menu==similarity::submenu(explorerPopup.checkboxMenu)
                 || menu==artwork_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::languageMenu(explorerPopup.checkboxMenu));
@@ -844,6 +848,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont() || fileGrid) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==list) {
+            if(similarity::handleListNotification(hdr))return 0;
             if(anyColumn() && (hdr->code==LVN_GETDISPINFOW || hdr->code==LVN_GETDISPINFOA)) {
                 auto* info=reinterpret_cast<NMLVDISPINFOW*>(l);
                 if(extensionAt(info->item.iSubItem)) {
@@ -1039,16 +1044,17 @@ void service() {
         if(preview_path::enabled)preview_path::update(explorer,path);
         if(preview_panel::active())preview_panel::update(explorer,path,reversed,timing);
     }
+    similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
     right_sidebar::update(explorer,list,resolver);
     updatePreviewSegments(explorer);
-    if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
+    if(!details(list) || std::all_of(listColumns.begin(),listColumns.end(),[](auto c){return c->hidden;})) {
         if(anyColumn())removeColumns();
         if(auditionReady && skipSilence) audition::cursor(explorer);
         return;
     }
-    if(anyColumn())for(auto& c:extras)if(!c.hidden && !tagged(c,c.index)){removeColumns();break;}
+    if(anyColumn() && !columnsMatch([](const auto& c){return tagged(c,c.index);}))removeColumns();
     if(!anyColumn() && !addColumns()) {
         if(auditionReady && skipSilence) audition::cursor(explorer);
         return;
@@ -1056,7 +1062,7 @@ void service() {
     if(dirty || refreshPending || now-lastRows>=200) {
         refreshPending=false;
         rememberOrder();
-        if(bindRows(true))for(auto& c:extras)invalidateColumn(c.index);
+        if(bindRows(true))for(auto c:listColumns)invalidateColumn(c->index);
         lastRows=now;
     }
     if(peaksNeedRows) {
@@ -1114,6 +1120,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
     if(!getPath || !peaks.init(info->GetFunc)) return 0;
     const char* path=getPath();
+    similarity::init(info,path?path:"",resolver);
     sidebar::init(info,path?path:"");
     right_sidebar::init(info);
     int n=path?MultiByteToWideChar(CP_UTF8,0,path,-1,nullptr,0):0;

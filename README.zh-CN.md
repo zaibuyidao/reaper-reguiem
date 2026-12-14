@@ -7,6 +7,7 @@ Requiem 是一款 REAPER 原生扩展，可直接在媒体资源管理器（Medi
 ## 核心功能
 
 - 在文件列表和预览区查看波形和内嵌封面。
+- 用本地 CLAP 模型在媒体资源管理器的数据库中查找相似声音。
 - 试听时跳过静音，将独立音频片段拖入编排视图。
 - 调整文件列表行高，以及文件列表和侧栏的文字大小。
 
@@ -37,5 +38,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 cmake --install build --config Release --prefix stage
 ```
+
+默认构建包含 Similarity。如需排除相似度页签、菜单和本地 CLAP 工作进程，请在第一条命令中添加 `-DREQUIEM_ENABLE_SIMILARITY=OFF`。
 
 构建产物位于 `stage/UserPlugins`。各平台的配置选项请参阅[构建工作流](.github/workflows/build.yml)。

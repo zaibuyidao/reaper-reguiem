@@ -12,6 +12,7 @@ void checkColumns(HWND explorer);
 void downloadList(HWND explorer);
 void update(HWND explorer);
 void relayout();
+void showSimilarity();
 void detach();
 void shutdown();
 }

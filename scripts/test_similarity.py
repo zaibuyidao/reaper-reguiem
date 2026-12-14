@@ -1,0 +1,117 @@
+"""Run with a Python environment containing NumPy. No network or model required."""
+import pathlib
+import runpy
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls = []
+
+    def encode(self, path, *bounds):
+        self.calls.append(path)
+        vector = np.zeros(512, np.float32)
+        vector[:2] = np.frombuffer(pathlib.Path(path).read_bytes()[:2], dtype=np.uint8)
+        return vector / np.linalg.norm(vector)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        self.job = self.root/"job"
+        self.job.mkdir()
+        worker = pathlib.Path(__file__).resolve().parents[1]/"src/modules/media_explorer/similarity/worker.py"
+        shutil.copy(worker, self.job)
+        self.api = runpy.run_path(str(self.job/"worker.py"))
+        self.db = self.api["open_index"]()
+        self.addCleanup(self.db.close)
+        self.model = FakeModel()
+        self.api["model"].__globals__["encoder"] = self.model
+        self.source = self.root/"test.ReaperFileList"
+        self.other = self.root/"other.ReaperFileList"
+        for name, values in [("a", [1, 0]), ("b", [0, 1]), ("both", [1, 1]), ("冒険 1", [3, 1])]:
+            (self.root/name).write_bytes(bytes(values))
+
+    def index(self, source, names, mode="query"):
+        source.write_text(f'PATH "{self.root}"\n'+"".join(
+            f'FILE "{name}" 2 0 1 0\nDATA m:12 "t:Track 1" "b:Album m:42"\n'
+            for name in names), encoding="utf-8")
+        return self.api["update"](self.db, source, False, mode)
+
+    def rank(self, sources, refs, match_all=False):
+        return self.api["ranking"](self.db, sources,
+                                   [(str(self.root/n), "0", "0") for n in refs], 100, match_all, False)
+
+    def test_supported_python(self):
+        for minor in (10, 11, 12):
+            with patch("sys.version_info", (3, minor, 5)), patch("sys.maxsize", 2**63-1):
+                self.assertEqual(self.api["run"]("version"), f"version\tPython 3.{minor}.5 (64-bit)")
+        for minor, bits in ((9, 64), (13, 64), (12, 32)):
+            with patch("sys.version_info", (3, minor, 0)), patch("sys.maxsize", 2**(bits-1)-1):
+                with self.assertRaisesRegex(RuntimeError, "64-bit Python 3.10, 3.11 or 3.12"):
+                    self.api["run"]("setup\t0\t0\tany")
+        self.assertFalse((self.root/"python").exists())
+
+    def test_multi_reference_and_metadata(self):
+        self.index(self.source, ["a", "b", "both", "冒険 1"])
+        self.index(self.other, ["both", "冒険 1"])
+        self.assertEqual(len(self.model.calls), 4)
+        any_matches = self.rank([self.source, self.other], ["a", "b"])
+        self.assertEqual([pathlib.Path(r[2]).name for r in any_matches], ["冒険 1", "both"])
+        all_matches = self.rank([self.source], ["a", "b"], True)
+        self.assertEqual([pathlib.Path(r[2]).name for r in all_matches], ["both", "冒険 1"])
+        self.assertEqual(len(self.model.calls), 4)
+        source = self.source.read_bytes()
+        self.api["write_results"](self.db, all_matches)
+        self.assertEqual(self.source.read_bytes(), source)
+        output = (self.job/"result").read_text(encoding="utf-8")
+        self.assertIn('"b:Album m:42"', output)
+        self.assertIn("DATA m:0001", output)
+        self.assertIn("70.7%\t12", (self.job/"scores").read_text(encoding="utf-8"))
+
+    def test_incremental_and_shared(self):
+        self.index(self.source, ["a", "b", "both"])
+        self.index(self.other, ["b"])
+        self.assertEqual(self.index(self.source, ["a", "冒険 1", "missing"]), 1)
+        self.assertEqual(len(self.model.calls), 4)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM audio").fetchone()[0], 3)
+        self.assertEqual(len(self.rank([self.other], ["a"])), 1)
+        (self.root/"a").write_bytes(bytes([1, 1, 1]))
+        self.index(self.source, ["a", "冒険 1"], "update")
+        self.assertEqual(len(self.model.calls), 5)
+        self.index(self.source, ["a", "冒険 1"], "rebuild")
+        self.assertEqual(len(self.model.calls), 7)
+
+    def test_scope_labels_are_only_for_display(self):
+        first, second = (self.root/(name+".ReaperFileList") for name in ("05", "03"))
+        first.write_text(f'FILE "{self.root/"a"}" 2 0 1 0\n', encoding="utf-8")
+        second.write_text(f'FILE "{self.root/"b"}" 2 0 1 0\n', encoding="utf-8")
+        title = "DB: 音效 & Music"
+        request = f"update\t0\t100\tany\nD\t{first}\t{title}\nD\t{second}\t{title}\n"
+        with patch("importlib.util.find_spec", return_value=True):
+            self.assertEqual(self.api["run"](request), "Index ready")
+        self.assertIn(title, (self.job/"progress").read_text(encoding="utf-8"))
+        self.assertEqual(self.rank([first], ["a"]), [])
+        self.assertEqual(self.rank([second], ["a"])[0][2], str(self.root/"b"))
+
+    def test_cancel_preserves_membership(self):
+        self.index(self.source, ["a", "b"])
+        cancel = self.job/"cancel"
+        cancel.touch()
+        with self.assertRaises(InterruptedError):
+            self.index(self.source, ["both"])
+        cancel.unlink()
+        self.assertEqual(len(self.rank([self.source], ["a"])), 1)
+        self.index(self.source, ["both"])
+        self.assertEqual(len(self.rank([self.source], ["both"])), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

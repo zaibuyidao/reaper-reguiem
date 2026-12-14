@@ -1,0 +1,11 @@
+# Keep the optional local worker in the plugin, including in single-file installs.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS worker.py)
+file(READ worker.py SIMILARITY_WORKER)
+string(REPLACE "\n" "\n)RQ\"\nR\"RQ(" SIMILARITY_WORKER "${SIMILARITY_WORKER}")
+configure_file(worker.hpp.in similarity_worker.hpp @ONLY)
+target_include_directories(requiem PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_sources(requiem PRIVATE process.cpp similarity.cpp results.cpp panel.cpp controls.cpp)
+target_compile_definitions(requiem PRIVATE REQUIEM_ENABLE_SIMILARITY=1)
+if(WIN32)
+  target_link_libraries(requiem PRIVATE comdlg32)
+endif()

@@ -6,6 +6,7 @@
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "artwork_menu.hpp"
+#include "similarity.hpp"
 #include "columns.hpp"
 #include "sizes.hpp"
 #include "preview_io.hpp"
@@ -57,7 +58,8 @@ bool ours(const ExtraColumn& c) {
 void remember() {
     std::vector<int> order(count());
     if(order.empty() || !ListView_GetColumnOrderArray(list,int(order.size()),order.data()))return;
-    for(auto& c:extras)if(ours(c)) {
+    for(auto entry:listColumns)if(ours(*entry)) {
+        auto& c=*entry;
         int width=ListView_GetColumnWidth(list,c.index);
         if(width>=16 && width<=1600 && width!=c.width)save(c.widthKey,c.width=width);
         int pos=columnPosition(order,c.index);
@@ -71,13 +73,13 @@ void removeColumns(){
             if(auto c=extensionAt(i);c && ours(*c)){c->index=-1;ListView_DeleteColumn(list,i);}
         InvalidateRect(list,nullptr,FALSE);
     }
-    for(auto& c:extras)c.index=c.lastPosition=-1;
+    for(auto c:listColumns)c->index=c->lastPosition=-1;
     if(waveform.hidden)waveformMasks.clear();
     visible.clear();peaks.setVisible({});covers::visible({});
 }
 void ensureColumns() {
     if(changing)return;
-    if(std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden?c.index<0:ours(c);}))return;
+    if(columnsMatch(ours))return;
     changing=true;
     removeColumns();
     int n=count();
@@ -96,7 +98,7 @@ void ensureColumns() {
                 ++n;
             }
             if(anyColumn() && ListView_SetColumnOrderArray(list,n,order.data()))
-                for(auto& c:extras)if(c.index>=0)c.lastPosition=columnPosition(order,c.index);
+                for(auto c:listColumns)if(c->index>=0)c->lastPosition=columnPosition(order,c->index);
             InvalidateRect(list,nullptr,FALSE);
         }
     }
@@ -210,6 +212,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
+    similarity::append(h);
     artwork_menu::append(h);
     ucs_menu::append(h);
     add(h,"Show grid lines in file list",fileGridId);
@@ -258,6 +261,7 @@ bool action(unsigned id) {
     }
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
+    else if(similarity::command(explorer,id))return true;
     else if(artwork_menu::command(explorer,id))return true;
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
     else if(id==sizesId){sizes::show(explorer);lastRows={};}
@@ -353,6 +357,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_NOTIFY && l && anyColumn() && !changing) {
         auto hdr=(NMHDR*)l;
         if(hdr->hwndFrom==list) {
+            if(similarity::handleListNotification(hdr))return 0;
             if(hdr->code==LVN_GETDISPINFO) {
                 auto& item=((NMLVDISPINFO*)l)->item;
                 if(extensionAt(item.iSubItem)){
@@ -524,6 +529,7 @@ void update(){
     if(!explorer)return;
     if(anyColumn() && now-lastRows>120ms)refreshRows();
     refreshSource();
+    similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
     right_sidebar::update(explorer,list,rows);
@@ -547,7 +553,7 @@ bool extendHeaderMenu(HMENU root){
         if(GetMenuItemID(root,i)==42172)header=true;
     if(!header)return false;
     for(int i=0;i<GetMenuItemCount(root);++i)extendNativeMenu(GetSubMenu(root,i));
-    for(auto& c:extras)if(c.index>=0)DeleteMenu(root,10040000+c.index,MF_BYCOMMAND);
+    for(auto c:listColumns)if(c->index>=0)DeleteMenu(root,10040000+c->index,MF_BYCOMMAND);
     return true;
 }
 Drawing drawing(bool previewOnly){
@@ -607,6 +613,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
+    similarity::init(info,path(),rows);
     sidebar::init(info,path());
     right_sidebar::init(info);
     search_tags::init(info,rows);

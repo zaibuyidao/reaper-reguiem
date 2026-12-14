@@ -119,7 +119,9 @@ struct Gallery : Viewport {
             auto filter=search_tags::galleryFilter();
             if(filter.empty())filter=rows.search();
             auto dir=rows.location();
-            auto db=rows.artworkDatabase();
+            // A temporary result list needs only visible covers, never an
+            // artwork index or a prompt for a new permanent database.
+            auto db=search_tags::hasResultView()?covers::DatabaseStamp{}:rows.artworkDatabase();
             auto key=orderKey(list);
             bool same=location==dir && filter==query && key==view.sort;
             bool check=invalid || n!=count || version!=rows.indexVersion() || !same;

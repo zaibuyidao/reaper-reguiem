@@ -1,0 +1,3 @@
+#pragma once
+inline constexpr char similarityWorker[] =
+R"RQ(@SIMILARITY_WORKER@)RQ";
