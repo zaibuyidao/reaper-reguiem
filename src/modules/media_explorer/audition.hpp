@@ -24,6 +24,8 @@ bool seekOverview(HWND explorer,double transport);
 bool forwardingClick(HWND wave);
 void setSkipSilence(bool enabled);
 void setMinimumSilence(int ms);
+void setSilenceThreshold(int db);
+std::optional<int> activeSilenceMinimum();
 bool autoPlayEnabled();
 bool doubleClickPreviews();
 bool seek(HWND explorer, int row, const std::wstring& absolutePath, double fraction);

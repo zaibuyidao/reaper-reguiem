@@ -57,10 +57,18 @@ void covers::paint(HDC,const Image& image,RECT r){
 - (BOOL)isOpaque {return NO;}
 - (void)drawRect:(NSRect)dirty {
     auto d=media::drawing(self.preview);
-    for(auto& block:d.blocks) {
-        bool selected=d.selected && d.selected->begin==block.span.begin;
-        [[NSColor.controlAccentColor colorWithAlphaComponent:selected?.46:.22] setFill];
-        NSRectFillUsingOperation(NSMakeRect(block.left,1,block.right-block.left,d.height-1),NSCompositingOperationSourceOver);
+    if(!d.blocks.empty()){
+        const auto style=d.silenceStyle;
+        auto fill=[NSColor colorWithWhite:style.gray/255. alpha:style.fillAlpha/255.];
+        auto edge=[fill colorWithAlphaComponent:style.edgeAlpha/255.];
+        for(auto& block:d.blocks){
+            [fill setFill];
+            NSRectFillUsingOperation(NSMakeRect(block.left,1,block.right-block.left,d.height-1),NSCompositingOperationSourceOver);
+            [edge setFill];
+            if(block.left>0)NSRectFillUsingOperation(NSMakeRect(block.left,1,1,d.height-1),NSCompositingOperationSourceOver);
+            if(block.right<self.bounds.size.width && block.right-block.left>1)
+                NSRectFillUsingOperation(NSMakeRect(block.right-1,1,1,d.height-1),NSCompositingOperationSourceOver);
+        }
     }
     for(auto& item:d.pictures) {
         auto& image=*item.image;

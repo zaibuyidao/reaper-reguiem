@@ -163,18 +163,18 @@ The radar is off by default. It shares the preview area with **Show artwork in p
 
 ### Silence skipping
 
-**Skip silence during preview** is on by default. It skips silence at the beginning of a file and between sounds, even when the Waveform column is hidden.
+**Skip silence during preview** is on by default. Once analysis finishes, the preview waveform shades pauses that playback will skip. The shading adapts to the waveform background. This works even when the Waveform column is hidden.
 
-**Minimum silence to skip** defaults to **Any detected silence**. Choose a longer minimum to keep short pauses. Requiem detects silence when all channels stay at or below −90 dBFS for at least 5 ms.
+- **Minimum silence to skip** defaults to **Any detected silence**. Choose 100, 200, 300, 400, 500, or 600 ms to keep shorter pauses within the same audio segment.
+- **Silence threshold** defaults to −90 dBFS. Other choices are −80, −70, −60, −50, and −40 dBFS. Requiem detects silence when all channels stay at or below this level for at least 5 ms. Raising the threshold treats more quiet sounds as silence.
 
-## Audio segments
+Changing the threshold reanalyzes the current preview in the background. Turning off **Skip silence during preview** hides the shading and disables the related settings and dragging options. Turning it back on restores your choices.
 
-Turn on **Drag audio segments** to highlight individual sounds in the preview pane at the bottom of Media Explorer. Drag a highlighted segment into the arrange view to insert just that part of the file. This feature is off by default.
+### Dragging audio segments
 
-- **Skip segments shorter than** defaults to **1 s**. Segments exactly as long as the minimum remain available.
-- **Play from segment start on click** is on by default. Click a segment to preview from its start. Turn this off to preview from the position you click.
+Turn on **Drag audio segments** to drag an unshaded part of the preview waveform into the arrange view. Shaded pauses and the ends of the file define the segment boundaries. If there are no shaded pauses, you can drag the whole file. Zooming in preserves the full segment. Dragging is off by default.
 
-The silence and segment duration settings are independent. Both offer 100, 200, 300, 400, and 500 ms, plus 1, 2, 3, 4, and 5 s. Turning either feature off disables its related controls and preserves their values.
+**Play from segment start on click** is on by default. With segment dragging enabled, click a segment to preview it from the start. Turn this option off to preview from the position you click.
 
 ## Row height and text size
 

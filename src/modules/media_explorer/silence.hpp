@@ -26,6 +26,7 @@ struct Analysis {
 using Result=std::shared_ptr<const Analysis>;
 void init(void* (*getFunc)(const char*));
 void shutdown();
+void setThresholdDb(int db);
 void setPreview(const std::wstring& path);
 Result find(const std::wstring& path);
 std::optional<Span> gapAt(const std::wstring& path,double fraction,int minimumMs);

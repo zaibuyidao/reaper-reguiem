@@ -11,15 +11,16 @@ namespace preview_segments {
 namespace {
 constexpr UINT_PTR subclassId=0x524d5347;
 HWND preview{}, overlay{};
-int minimumMs=1000;
-bool dirty=true,fromStart=true,showSegments{};
+std::optional<int> silenceMs;
+COLORREF background{};
+bool dirty=true,fromStart=true,dragEnabled{};
 std::wstring source;
 silence::Result analysis;
 bool reversed{};
-std::optional<silence::Span> selected;
 struct Gesture {
     POINT start;
     WPARAM keys;
+    std::optional<silence::Span> span;
     bool discarded{};
 };
 std::optional<Gesture> gesture;
@@ -30,7 +31,6 @@ struct View {
     RECT area{};
     double origin{}, width{};
 };
-std::vector<media::Block> visible;
 std::optional<View> renderedView;
 std::optional<View> viewport(HWND wave) {
     audition::PreviewLayout layout;
@@ -49,17 +49,21 @@ void cancelGesture() {
 void hideOverlay() {
     if(overlay && (GetWindowLongPtrW(overlay,GWL_STYLE)&WS_VISIBLE)) ShowWindow(overlay,SW_HIDE);
     renderedView.reset();
-    visible.clear();
 }
 DWORD premultiplied(COLORREF color,unsigned alpha) {
     auto channel=[alpha](unsigned value){return (value*alpha+127)/255;};
     return (alpha<<24) | (channel(GetRValue(color))<<16) | (channel(GetGValue(color))<<8)
         | channel(GetBValue(color));
 }
-// Keep the segment pixels in their own transparent child. Native peak and
+media::SegmentView segments(const View& view) {
+    return {*analysis,*silenceMs,reversed,view.origin,view.width,view.area.right};
+}
+// Keep the silence shading in its own transparent child. Native peak and
 // playhead repaints can then never present an intermediate, untinted frame.
 bool compose(HWND wave,const View& view) {
     const int width=view.area.right, height=view.area.bottom;
+    const auto blocks=segments(view).silenceBlocks();
+    if(blocks.empty()) {hideOverlay();return true;}
     if(!overlay) {
         overlay=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE,
             L"STATIC",L"",WS_CHILD|WS_DISABLED,0,0,width,height,wave,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -79,27 +83,17 @@ bool compose(HWND wave,const View& view) {
     auto old=SelectObject(memory,bitmap);
     auto* pixels=static_cast<DWORD*>(data);
     std::fill_n(pixels,size_t(width)*height,0);
-    const COLORREF accent=GetSysColor(COLOR_HIGHLIGHT);
-    const DWORD outline=premultiplied(GetSysColor(COLOR_WINDOWFRAME),255);
-    const DWORD contrast=premultiplied(GetSysColor(COLOR_HIGHLIGHTTEXT),255);
-    auto blocks=media::project(analysis.get(),minimumMs,reversed,view.origin,view.width,view.area.right);
-    for(const auto& [span,left,right]:blocks) {
-        const bool chosen=selected && selected->begin==span.begin;
-        const DWORD fill=premultiplied(accent,chosen?110:40);
-        const DWORD edge=chosen?premultiplied(accent,255):outline;
+    const auto style=media::silenceStyle(GetRValue(background),GetGValue(background),GetBValue(background));
+    const auto ink=RGB(style.gray,style.gray,style.gray);
+    const DWORD fill=premultiplied(ink,style.fillAlpha);
+    const DWORD edge=premultiplied(ink,style.edgeAlpha);
+    for(const auto& [left,right]:blocks) {
         for(int y=view.area.top;y<height;++y) {
             DWORD* row=pixels+size_t(y)*width;
             const bool outer=y==view.area.top || y==height-1;
             std::fill(row+left,row+right,outer?edge:fill);
             if(left>0) row[left]=edge;
             if(right<width) row[right-1]=edge;
-            if(chosen && !outer && right-left>3) {
-                if(y==view.area.top+1 || y==height-2) std::fill(row+left+1,row+right-1,contrast);
-                else {
-                    if(left>0) row[left+1]=contrast;
-                    if(right<width) row[right-2]=contrast;
-                }
-            }
         }
     }
     POINT origin{};
@@ -109,12 +103,11 @@ bool compose(HWND wave,const View& view) {
     SelectObject(memory,old);
     DeleteObject(bitmap);
     DeleteDC(memory);
-    if(ok) visible=std::move(blocks);
     if(ok && !(GetWindowLongPtrW(overlay,GWL_STYLE)&WS_VISIBLE)) ShowWindow(overlay,SW_SHOWNOACTIVATE);
     return ok;
 }
 void render(HWND wave) {
-    if(!analysis) {hideOverlay();return;}
+    if(!analysis || !silenceMs) {hideOverlay();return;}
     auto view=viewport(wave);
     if(!view) return;
     if(!dirty && renderedView && EqualRect(&renderedView->area,&view->area) &&
@@ -125,14 +118,13 @@ void render(HWND wave) {
     }
 }
 void refresh(HWND wave) {
-    if(!showSegments || audition::forwardingClick(wave)) return;
+    if(audition::forwardingClick(wave)) return;
     bool reverse{};
     auto path=audition::previewSource(GetParent(wave),reverse);
     silence::setPreview(path);
     auto result=path.empty()?silence::Result{}:silence::find(path);
     if(path!=source || reverse!=reversed || result!=analysis) {
         cancelGesture();
-        selected.reset();
         reversed=reverse;
         source=std::move(path);
         analysis=std::move(result);
@@ -142,12 +134,10 @@ void refresh(HWND wave) {
 }
 LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_PTR,DWORD_PTR) {
     if(message==WM_NCDESTROY) {
-        visible.clear();
         cancelGesture();
         preview=overlay=nullptr;
         renderedView.reset();
         analysis.reset();
-        selected.reset();
         source.clear();
         RemoveWindowSubclass(wave,procedure,subclassId);
         return DefSubclassProc(wave,message,keys,param);
@@ -160,20 +150,15 @@ LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_
         return result;
     }
     // Programmatic seeks for skip-silence and list clicks belong to REAPER.
-    if(audition::forwardingClick(wave)) return DefSubclassProc(wave,message,keys,param);
+    if(!dragEnabled || audition::forwardingClick(wave)) return DefSubclassProc(wave,message,keys,param);
     const POINT point{GET_X_LPARAM(param),GET_Y_LPARAM(param)};
     if(message==WM_LBUTTONDOWN && !(keys&(MK_SHIFT|MK_CONTROL)) && !(GetKeyState(VK_MENU)&0x8000)) {
         refresh(wave);
         auto view=viewport(wave);
-        if(analysis && view && PtInRect(&view->area,point)) {
-            selected.reset();
-            for(const auto& block:visible) {
-                if(point.x>=block.left && point.x<block.right) { selected=block.span; break; }
-            }
-            dirty=true;
-            render(wave);
+        if(analysis && silenceMs && view && PtInRect(&view->area,point)) {
+            const auto span=segments(*view).audioAt(point.x);
             SetFocus(wave);
-            gesture=Gesture{point,keys};
+            gesture=Gesture{point,keys,span};
             SetCapture(wave);
             return 0;
         }
@@ -187,7 +172,7 @@ LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_
             if(gesture->discarded) return 0;
             if(abs(point.x-gesture->start.x)<GetSystemMetrics(SM_CXDRAG) &&
                abs(point.y-gesture->start.y)<GetSystemMetrics(SM_CYDRAG)) return 0;
-            if(!selected || !analysis || !(keys&MK_LBUTTON)) {
+            if(!gesture->span || !analysis || !(keys&MK_LBUTTON)) {
                 gesture->discarded=true;
                 return 0;
             }
@@ -195,8 +180,7 @@ LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_
             cancelGesture();
             auto held=analysis;
             const auto path=source;
-            const auto span=*selected;
-            if(!segment_drop::prepare(wave,path,*held,span,reversed) || wave!=preview) return 0;
+            if(!segment_drop::prepare(wave,path,*held,*down.span,reversed) || wave!=preview) return 0;
             // The Explorer now owns the exact time selection. Hand the press
             // and movement back to MEpeaks; it owns capture, cursor and drop.
             DefSubclassProc(wave,WM_LBUTTONDOWN,down.keys,MAKELPARAM(down.start.x,down.start.y));
@@ -206,8 +190,8 @@ LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_
             const auto down=*gesture;
             cancelGesture();
             if(down.discarded) return 0;
-            if(fromStart && selected &&
-               audition::playSegment(GetParent(wave),reversed?1-selected->end:selected->begin)) return 0;
+            if(fromStart && down.span &&
+               audition::playSegment(GetParent(wave),reversed?1-down.span->end:down.span->begin)) return 0;
             // Replay an ordinary click only after distinguishing it from a drag.
             const auto position=MAKELPARAM(down.start.x,down.start.y);
             DefSubclassProc(wave,WM_LBUTTONDOWN,down.keys,position);
@@ -219,22 +203,21 @@ LRESULT CALLBACK procedure(HWND wave,UINT message,WPARAM keys,LPARAM param,UINT_
 }
 
 void setFromStart(bool enabled) { fromStart=enabled; }
-void setMinimum(int milliseconds) {
-    if(minimumMs==milliseconds) return;
-    minimumMs=milliseconds;
-    cancelGesture();
-    selected.reset();
-    dirty=true;
-    if(preview) render(preview);
-}
-void update(HWND explorer,bool enabled) {
-    HWND wave=enabled && explorer?GetDlgItem(explorer,1046):nullptr;
+void update(HWND explorer,bool dragSegments,COLORREF bg) {
+    const auto minimum=explorer?audition::activeSilenceMinimum():std::nullopt;
+    HWND wave=minimum?GetDlgItem(explorer,1046):nullptr;
+    const bool canDrag=minimum && dragSegments;
+    if(canDrag!=dragEnabled || minimum!=silenceMs) cancelGesture();
+    dragEnabled=canDrag;
+    if(silenceMs!=minimum || background!=bg) {
+        silenceMs=minimum;
+        background=bg;
+        dirty=true;
+    }
     wchar_t type[64]{};
     if(wave && (GetParent(wave)!=explorer || !GetClassNameW(wave,type,64) || wcscmp(type,L"MEpeaks")))
         wave=nullptr;
-    if(wave!=preview || enabled!=showSegments) {
-        visible.clear();
-        showSegments=enabled;
+    if(wave!=preview) {
         cancelGesture();
         if(preview) {
             RemoveWindowSubclass(preview,procedure,subclassId);
@@ -243,7 +226,6 @@ void update(HWND explorer,bool enabled) {
             renderedView.reset();
         }
         preview=nullptr;
-        selected.reset();
         source.clear();
         analysis.reset();
         if(wave && SetWindowSubclass(wave,procedure,subclassId,0)) preview=wave;

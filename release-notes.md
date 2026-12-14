@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.27
+
+- **Skip silence during preview** shades the pauses it skips. The shading adapts to the waveform background.
+- **Drag audio segments** uses those same boundaries. Drag an unshaded segment into the arrange view, including any short pauses within it. This replaces **Skip segments shorter than**.
+- The new **Silence threshold** menu offers six levels, with −90 dBFS as the default.
+- **Minimum silence to skip** adds 600 ms and removes the 1–5 second options. Saved choices in seconds now use 600 ms.
+
 ## 0.0.26
 
 - The Artwork tab asks before indexing a new database. Choose **Build index** to index only that database, or **Later** to defer it for this session.

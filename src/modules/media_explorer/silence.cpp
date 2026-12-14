@@ -13,7 +13,8 @@
 namespace silence {
 namespace {
 // Match the preview's definition of silence across every source channel.
-constexpr double silenceAmplitude=0.00003162277660168379, minimumSilence=.005;
+constexpr double minimumSilence=.005;
+int thresholdDb=-90;
 constexpr size_t retainedFiles=128;
 PCM_source* (*openSource)(const char*,bool){};
 void (*destroySource)(PCM_source*){};
@@ -56,7 +57,8 @@ void prune() {
     }
 }
 struct Scanned { Result result; bool cancelled{}; };
-Scanned scan(const std::wstring& path) {
+Scanned scan(const std::wstring& path,int db) {
+    const double silenceAmplitude=std::pow(10.,db/20.);
     const auto stamp=fileStamp(path);
     if(!stamp) return {};
     const auto file=utf8(path);
@@ -97,7 +99,7 @@ Scanned scan(const std::wstring& path) {
         const auto* sample=buffer.data();
         for(int frame=0;frame<block.samples_out;++frame,sample+=channels) {
             const bool silent=std::all_of(sample,sample+channels,
-                [](ReaSample value){return std::abs(value)<=silenceAmplitude;});
+                [silenceAmplitude](ReaSample value){return std::abs(value)<=silenceAmplitude;});
             if(silent && start<0) start=offset+frame;
             if(!silent && start>=0) closeSpan(offset+frame);
         }
@@ -105,6 +107,7 @@ Scanned scan(const std::wstring& path) {
         if(offset==total) closeSpan(total);
         if(published!=analysis->gaps.size()) {
             std::lock_guard lock(mutex);
+            if(!continueScan(path)) return {{},true};
             progressSeconds=analysis->seconds;
             progress.insert(progress.end(),analysis->gaps.begin()+published,analysis->gaps.end());
             published=analysis->gaps.size();
@@ -117,16 +120,18 @@ void run() {
     backgroundPriority();
     for(;;) {
         std::wstring path;
+        int db;
         {
             std::unique_lock lock(mutex);
             ready.wait(lock,[]{return quit || (!preview.empty() && !cache.count(preview));});
             if(quit) return;
             path=preview;
+            db=thresholdDb;
             scanning=path;
             scanningInvalid=false;
         }
         Scanned outcome;
-        try { outcome=scan(path); } catch(...) {
+        try { outcome=scan(path,db); } catch(...) {
             // Preserve ordinary waveform display and preview for unsupported sources.
         }
         std::lock_guard lock(mutex);
@@ -161,6 +166,17 @@ void shutdown() {
     cache.clear();
     preview.clear();
     quit=false;
+}
+void setThresholdDb(int db) {
+    std::lock_guard lock(mutex);
+    if(db==thresholdDb) return;
+    thresholdDb=db;
+    // Both completed gaps and the in-flight prefix belong to the old level.
+    // Keep the current preview so the worker reanalyses just that source.
+    scanningInvalid=true;
+    progress.clear();
+    cache.clear();
+    if(!preview.empty()) wake();
 }
 void setPreview(const std::wstring& path) {
     std::lock_guard lock(mutex);

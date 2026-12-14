@@ -20,8 +20,8 @@ struct Drawing {
     std::vector<Cell> cells;
     std::vector<Block> blocks;
     int height{}, playColor{};
+    SilenceStyle silenceStyle{};
     std::optional<int> gridColor;
-    std::optional<silence::Span> selected;
 };
 Drawing drawing(bool preview);
 bool extendHeaderMenu(HMENU root);

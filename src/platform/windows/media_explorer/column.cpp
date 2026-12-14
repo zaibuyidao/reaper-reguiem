@@ -40,7 +40,7 @@ constexpr wchar_t skipSilenceTitle[] = L"Skip silence during preview";
 constexpr wchar_t dragSegmentsTitle[] = L"Drag audio segments";
 using namespace media;
 UINT gapIndex=0; // All detected silence, or one of the duration presets.
-UINT minimumIndex=defaultMinimum;
+UINT thresholdIndex{};
 bool fromStart=true;
 
 requiem::PeakCache peaks;
@@ -209,13 +209,16 @@ bool addColumns() {
 }
 void toggleColumn(ExtraColumn&);
 
-bool isMinimumCommand(UINT id) { return id>=firstMinimumId && id-firstMinimumId<std::size(minima); }
+void updatePreviewSegments(HWND h) {
+    const int bg=h && skipSilence && getThemeColor?getThemeColor("col_mi_bg",0):-1;
+    preview_segments::update(h,dragSegments,bg<0?GetSysColor(COLOR_WINDOW):COLORREF(bg));
+}
 bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(minima); }
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
            id==searchTagsId || id==rightSidebarId || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
-           isMinimumCommand(id) || isGapCommand(id);
+           isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
     for(int i=0,count=GetMenuItemCount(menu);i<count;++i) {
@@ -228,22 +231,24 @@ HMENU childMenu(HMENU menu,UINT firstId) {
     const int index=childPosition(menu,firstId);
     return index<0?nullptr:GetSubMenu(menu,index);
 }
-HMENU minimumMenu(HMENU menu) { return childMenu(menu,firstMinimumId); }
 HMENU gapMenu(HMENU menu) { return childMenu(menu,firstGapId); }
-void checkDuration(HMENU sub,UINT base) {
-    const UINT selected=base==firstGapId?gapIndex:minimumIndex;
+HMENU thresholdMenu(HMENU menu) { return childMenu(menu,firstThresholdId); }
+void checkPreset(HMENU sub,UINT base) {
+    const UINT selected=base==firstThresholdId?thresholdIndex:gapIndex;
     for(int i=0,count=GetMenuItemCount(sub);i<count;++i)
         CheckMenuItem(sub,base+i,MF_BYCOMMAND|(UINT(i)==selected?MF_CHECKED:MF_UNCHECKED));
 }
-void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t* label) {
+void presetMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t* label) {
     const int index=childPosition(menu,base);
     HMENU sub=index>=0?GetSubMenu(menu,index):nullptr;
     if(!sub) {
         sub=CreatePopupMenu();
         if(!sub) return;
-        const UINT extra=base==firstGapId?1:0;
-        for(UINT i=0;i<std::size(minima)+extra;++i) {
-            if(!AppendMenuW(sub,MF_STRING,base+i,i<extra?L"Any detected silence":minima[i-extra].label)) {
+        const UINT count=base==firstThresholdId?std::size(silenceThresholds):std::size(minima)+1;
+        for(UINT i=0;i<count;++i) {
+            const std::wstring text=base==firstThresholdId?std::to_wstring(silenceThresholds[i])+L" dBFS":
+                                    i==0?L"Any detected silence":minima[i-1].label;
+            if(!AppendMenuW(sub,MF_STRING,base+i,text.c_str())) {
                 DestroyMenu(sub);
                 return;
             }
@@ -254,15 +259,15 @@ void durationMenu(HMENU menu,bool enabled,UINT position,UINT base,const wchar_t*
         }
     }
     EnableMenuItem(menu,index>=0?UINT(index):position,MF_BYPOSITION|(enabled?MF_ENABLED:MF_GRAYED));
-    checkDuration(sub,base);
+    checkPreset(sub,base);
 }
-void updateMinimumMenu(HMENU menu) {
-    // Display options | silence settings | segment settings
-    durationMenu(menu,skipSilence,UINT(extras.size()+6),firstGapId,L"Minimum silence to skip");
-    durationMenu(menu,dragSegments,GetMenuItemCount(menu),firstMinimumId,L"Skip segments shorter than");
+void updateSilenceMenu(HMENU menu) {
+    presetMenu(menu,skipSilence,UINT(extras.size()+6),firstGapId,L"Minimum silence to skip");
+    presetMenu(menu,skipSilence,UINT(extras.size()+7),firstThresholdId,L"Silence threshold");
     if(GetMenuState(menu,toggleFromStartId,MF_BYCOMMAND)==UINT(-1))
         AppendMenuW(menu,MF_STRING,toggleFromStartId,L"Play from segment start on click");
-    EnableMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|(dragSegments?MF_ENABLED:MF_GRAYED));
+    EnableMenuItem(menu,toggleSegmentsId,MF_BYCOMMAND|((skipSilence && segmentDropReady)?MF_ENABLED:MF_GRAYED));
+    EnableMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|((skipSilence && dragSegments)?MF_ENABLED:MF_GRAYED));
     CheckMenuItem(menu,toggleFromStartId,MF_BYCOMMAND|(fromStart?MF_CHECKED:MF_UNCHECKED));
 }
 void updateRequiemChecks(HMENU menu) {
@@ -285,7 +290,7 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
         CheckMenuItem(menu,toggleSegmentsId,MF_BYCOMMAND|(dragSegments?MF_CHECKED:MF_UNCHECKED));
-        updateMinimumMenu(menu);
+        updateSilenceMenu(menu);
     }
 }
 bool appendRequiemItems(HMENU menu) {
@@ -301,10 +306,9 @@ bool appendRequiemItems(HMENU menu) {
                     rightSidebarId,L"Show right sidebar") &&
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(skipSilence?MF_CHECKED:MF_UNCHECKED),toggleSilenceId,skipSilenceTitle) &&
-        AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(dragSegments?MF_CHECKED:MF_UNCHECKED)|
             (segmentDropReady?MF_ENABLED:MF_GRAYED),toggleSegmentsId,dragSegmentsTitle);
-    if(ok) updateMinimumMenu(menu);
+    if(ok) updateSilenceMenu(menu);
     return ok && AppendMenuW(menu,MF_SEPARATOR,0,nullptr) &&
         AppendMenuW(menu,MF_STRING|(computer_tree::enabled?MF_CHECKED:MF_UNCHECKED),
                     computer_tree::command,L"Show drives under My Computer") &&
@@ -440,7 +444,8 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
             for(auto menu:{artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
-                           minimumMenu(explorerPopup.checkboxMenu),gapMenu(explorerPopup.checkboxMenu),explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
+                           gapMenu(explorerPopup.checkboxMenu),thresholdMenu(explorerPopup.checkboxMenu),
+                           explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
                 int item=MenuItemFromPoint(nullptr,menu,msg.pt);
                 if(item>=0) {command=GetMenuItemID(menu,item);break;}
@@ -712,8 +717,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
                 ucs_menu::checks(root);
                 return 0;
             }
-            if(opening==minimumMenu(root)) {checkDuration(opening,firstMinimumId);return 0;}
-            if(opening==gapMenu(root)) {checkDuration(opening,firstGapId);return 0;}
+            if(opening==gapMenu(root)) {checkPreset(opening,firstGapId);return 0;}
+            if(opening==thresholdMenu(root)) {checkPreset(opening,firstThresholdId);return 0;}
         }
         auto result=DefSubclassProc(h,m,w,l);
         addSortItem(opening);
@@ -764,16 +769,26 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_COMMAND && w==toggleSilenceId && !l) {
         skipSilence=!skipSilence;
         audition::setSkipSilence(skipSilence);
+        updatePreviewSegments(h);
         if(setSetting) setSetting(settingsSection,"SkipSilence",skipSilence?"1":"0",true);
         updateWaveformMenuCheck();
         return 0;
     }
     if(m==WM_COMMAND && w==toggleSegmentsId && !l) {
-        if(!segmentDropReady) return 0;
+        if(!skipSilence || !segmentDropReady) return 0;
         dragSegments=!dragSegments;
         if(setSetting) setSetting(settingsSection,"DragAudioSegments",dragSegments?"1":"0",true);
-        preview_segments::update(h,dragSegments);
-        if(!dragSegments && !skipSilence) silence::setPreview({});
+        updatePreviewSegments(h);
+        updateWaveformMenuCheck();
+        return 0;
+    }
+    if(m==WM_COMMAND && !l && isThresholdCommand(UINT(w))) {
+        if(!skipSilence || thresholdIndex==w-firstThresholdId) return 0;
+        thresholdIndex=UINT(w)-firstThresholdId;
+        const int db=silenceThresholds[thresholdIndex];
+        audition::setSilenceThreshold(db);
+        if(setSetting) setSetting(settingsSection,thresholdKey,std::to_string(db).c_str(),true);
+        updatePreviewSegments(h);
         updateWaveformMenuCheck();
         return 0;
     }
@@ -781,22 +796,15 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         gapIndex=UINT(w)-firstGapId;
         const int ms=gapIndex?minima[gapIndex-1].ms:0;
         audition::setMinimumSilence(ms);
+        updatePreviewSegments(h);
         if(setSetting) setSetting(settingsSection,"MinSilenceMs",std::to_string(ms).c_str(),true);
         updateWaveformMenuCheck();
         return 0;
     }
-    if(m==WM_COMMAND && !l && dragSegments && w==toggleFromStartId) {
+    if(m==WM_COMMAND && !l && skipSilence && dragSegments && w==toggleFromStartId) {
         fromStart=!fromStart;
         if(setSetting) setSetting(settingsSection,"PlayFromSegmentStart",fromStart?"1":"0",true);
         preview_segments::setFromStart(fromStart);
-        updateWaveformMenuCheck();
-        return 0;
-    }
-    if(m==WM_COMMAND && !l && dragSegments && isMinimumCommand(UINT(w))) {
-        minimumIndex=UINT(w)-firstMinimumId;
-        const int ms=minima[minimumIndex].ms;
-        if(setSetting) setSetting(settingsSection,"MinSegmentMs",std::to_string(ms).c_str(),true);
-        preview_segments::setMinimum(ms);
         updateWaveformMenuCheck();
         return 0;
     }
@@ -814,8 +822,9 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         if(!l && HIWORD(w)==0xffff) clearExplorerPopup();
         else {
             const auto menu=reinterpret_cast<HMENU>(l);
-            const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu || menu==minimumMenu(explorerPopup.checkboxMenu)
-                || menu==gapMenu(explorerPopup.checkboxMenu) || menu==artwork_menu::submenu(explorerPopup.checkboxMenu)
+            const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu
+                || menu==gapMenu(explorerPopup.checkboxMenu) || menu==thresholdMenu(explorerPopup.checkboxMenu)
+                || menu==artwork_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::languageMenu(explorerPopup.checkboxMenu));
             explorerPopup.selectedCommand=ours && !(HIWORD(w)&MF_POPUP) && isRequiemCommand(LOWORD(w)) ? LOWORD(w) : 0;
@@ -993,7 +1002,7 @@ void detach() {
     search_tags::detach();
     preview_path::detach();
     preview_panel::detach();
-    preview_segments::update(nullptr,false);
+    updatePreviewSegments(nullptr);
     clearExplorerPopup();
     removeWaveformMenu();
     removeColumns();
@@ -1033,7 +1042,7 @@ void service() {
     search_tags::update(explorer);
     sidebar::update(explorer);
     right_sidebar::update(explorer,list,resolver);
-    preview_segments::update(explorer,dragSegments);
+    updatePreviewSegments(explorer);
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
         if(auditionReady && skipSilence) audition::cursor(explorer);
@@ -1128,18 +1137,12 @@ bool media::initialize(reaper_plugin_info_t* info) {
     const char* skip=getSetting?getSetting(settingsSection,"SkipSilence"):nullptr;
     skipSilence=!skip || *skip!='0';
     audition::setSkipSilence(skipSilence);
-    const char* gap=getSetting?getSetting(settingsSection,"MinSilenceMs"):nullptr;
-    gapIndex=0;
-    for(UINT i=0;gap && i<std::size(minima);++i)
-        if(std::to_string(minima[i].ms)==gap) gapIndex=i+1;
+    thresholdIndex=savedThresholdIndex(getSetting?getSetting(settingsSection,thresholdKey):nullptr);
+    audition::setSilenceThreshold(silenceThresholds[thresholdIndex]);
+    gapIndex=savedGapIndex(getSetting?getSetting(settingsSection,"MinSilenceMs"):nullptr);
     audition::setMinimumSilence(gapIndex?minima[gapIndex-1].ms:0);
     const char* segments=getSetting?getSetting(settingsSection,"DragAudioSegments"):nullptr;
     dragSegments=segmentDropReady && segments && *segments=='1';
-    const char* minimum=getSetting?getSetting(settingsSection,"MinSegmentMs"):nullptr;
-    minimumIndex=defaultMinimum;
-    for(UINT i=0;minimum && i<std::size(minima);++i)
-        if(std::to_string(minima[i].ms)==minimum) minimumIndex=i;
-    preview_segments::setMinimum(minima[minimumIndex].ms);
     const char* startSetting=getSetting?getSetting(settingsSection,"PlayFromSegmentStart"):nullptr;
     fromStart=!startSetting || *startSetting!='0';
     preview_segments::setFromStart(fromStart);

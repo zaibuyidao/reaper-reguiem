@@ -304,6 +304,14 @@ bool init(void* (*getFunc)(const char*)) {
     configureScroll(getFunc);
     return getFile && toggle;
 }
+std::optional<int> activeSilenceMinimum() {
+    return skipSilence?std::optional<int>(minimumSilenceMs):std::nullopt;
+}
+void setSilenceThreshold(int db) {
+    silence::setThresholdDb(db);
+    display.lastBoundary.reset();
+    display.revealAttempts=0;
+}
 void setMinimumSilence(int ms) {
     minimumSilenceMs=ms;
     display.lastBoundary.reset();

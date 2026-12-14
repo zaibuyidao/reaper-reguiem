@@ -29,15 +29,14 @@ int (*theme)(const char*,int);
 int (*toggle)(int,int);
 std::wstring resources;
 bool skip=true,segments{},fromHead=true,reversed{},paused{},changing{};
-unsigned gapIndex{},minIndex=defaultMinimum;
+unsigned gapIndex{},thresholdIndex{};
 requiem::RowResolver rows;
 requiem::PeakCache peaks;
 std::vector<std::pair<int,std::wstring>> visible;
 std::optional<audition::Cursor> cursor;
 std::wstring source;
 silence::Result analysis;
-std::optional<silence::Span> selected;
-struct Press { int x,y; WPARAM keys; };
+struct Press { int x,y; WPARAM keys; std::optional<silence::Span> span; bool discarded{}; };
 std::optional<Press> press;
 Clock::time_point scanned{},lastRows{};
 
@@ -125,20 +124,44 @@ void refreshRows() {
     remember();
     lastRows=Clock::now();
 }
+void cancel(){
+    press.reset();
+    if(GetCapture()==wave)ReleaseCapture();
+}
+int previewBackground() {
+    return color("col_mi_bg",GetSysColor(COLOR_WINDOW));
+}
 void refreshSource() {
     bool back=false;
     audition::Timing timing;
     auto path=audition::previewSource(explorer,back,nullptr,nullptr,preview_panel::radar()?&timing:nullptr);
     if(preview_path::enabled)preview_path::update(explorer,path);
     if(preview_panel::active())preview_panel::update(explorer,path,back,timing);
-    if(segments || skip)silence::setPreview(path);
-    auto result=segments?silence::find(path):nullptr;
-    if(path!=source || back!=reversed || result!=analysis) {
-        selected.reset(); press.reset(); source=path; reversed=back;
-        analysis=result;repaint(false,true);
+    if(skip)silence::setPreview(path);
+    auto result=skip?silence::find(path):nullptr;
+    bool changed=path!=source || back!=reversed || result!=analysis;
+    if(press && (changed || !segments))cancel();
+    if(changed) {
+        source=path; reversed=back;
+        analysis=result;
     }
+#ifdef __APPLE__
+    // The transparent Cocoa view is independent of native waveform repaints.
+    static audition::PreviewLayout last;
+    static int lastBackground=-1;
+    audition::PreviewLayout layout;
+    if(analysis && audition::previewLayout(explorer,wave,layout) &&
+       (layout.origin!=last.origin || layout.width!=last.width ||
+        layout.client.right!=last.client.right || layout.client.bottom!=last.client.bottom ||
+        previewBackground()!=lastBackground)) {
+        lastBackground=previewBackground();
+        last=layout;
+        changed=true;
+    }
+#endif
+    if(changed)repaint(false,true);
 }
-constexpr int gapMenuIndex=int(extras.size())+6,minMenuIndex=gapMenuIndex+3;
+constexpr int gapMenuIndex=int(extras.size())+6,thresholdMenuIndex=gapMenuIndex+1;
 void checks(HMENU menu) {
     if(!menu)return;
     auto check=[&](unsigned id,bool v){CheckMenuItem(menu,id,v?MF_CHECKED:MF_UNCHECKED);};
@@ -152,23 +175,27 @@ void checks(HMENU menu) {
     check(toggleSilenceId,skip);
     check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
     EnableMenuItem(menu,gapMenuIndex,MF_BYPOSITION|(skip?MF_ENABLED:MF_GRAYED));
-    EnableMenuItem(menu,minMenuIndex,MF_BYPOSITION|(segments?MF_ENABLED:MF_GRAYED));
-    EnableMenuItem(menu,toggleFromStartId,segments?MF_ENABLED:MF_GRAYED);
+    EnableMenuItem(menu,thresholdMenuIndex,MF_BYPOSITION|(skip?MF_ENABLED:MF_GRAYED));
+    EnableMenuItem(menu,toggleSegmentsId,skip?MF_ENABLED:MF_GRAYED);
+    EnableMenuItem(menu,toggleFromStartId,(skip && segments)?MF_ENABLED:MF_GRAYED);
+    for(unsigned i=0;i<std::size(silenceThresholds);++i)
+        CheckMenuItem(GetSubMenu(menu,thresholdMenuIndex),firstThresholdId+i,i==thresholdIndex?MF_CHECKED:MF_UNCHECKED);
     for(unsigned i=0;i<=std::size(minima);++i) {
         CheckMenuItem(GetSubMenu(menu,gapMenuIndex),firstGapId+i,i==gapIndex?MF_CHECKED:MF_UNCHECKED);
-        if(i<std::size(minima))CheckMenuItem(GetSubMenu(menu,minMenuIndex),firstMinimumId+i,i==minIndex?MF_CHECKED:MF_UNCHECKED);
     }
 }
 void add(HMENU h,const char* text,UINT_PTR id,int flags=MF_STRING) {
     InsertMenu(h,GetMenuItemCount(h),MF_BYPOSITION|flags,id,text);
 }
 HMENU menuItems(){
-    HMENU h=CreatePopupMenu(),g=CreatePopupMenu(),m=CreatePopupMenu();
+    HMENU h=CreatePopupMenu(),g=CreatePopupMenu();
+    HMENU thresholds=CreatePopupMenu();
+    for(unsigned i=0;i<std::size(silenceThresholds);++i)
+        add(thresholds,(std::to_string(silenceThresholds[i])+" dBFS").c_str(),firstThresholdId+i);
     add(g,"Any detected silence",firstGapId);
     for(unsigned i=0;i<std::size(minima);++i){
         auto label=silence::utf8(minima[i].label);
         add(g,label.c_str(),firstGapId+i+1);
-        add(m,label.c_str(),firstMinimumId+i);
     }
     for(auto& c:extras)add(h,c.menuLabel().c_str(),c.command);
     add(h,"Show artwork in preview",previewArtworkId);
@@ -178,9 +205,8 @@ HMENU menuItems(){
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,"Skip silence during preview",toggleSilenceId);
     add(h,"Minimum silence to skip",UINT_PTR(g),MF_POPUP);
-    add(h,nullptr,0,MF_SEPARATOR);
+    add(h,"Silence threshold",UINT_PTR(thresholds),MF_POPUP);
     add(h,"Drag audio segments",toggleSegmentsId);
-    add(h,"Skip segments shorter than",UINT_PTR(m),MF_POPUP);
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
@@ -243,11 +269,17 @@ bool action(unsigned id) {
     }
     else if(id==sortArtworkId)rows.sortByArtwork();
     else if(id==toggleSilenceId){skip=!skip;save("SkipSilence",skip);audition::setSkipSilence(skip);}
-    else if(id==toggleSegmentsId){segments=!segments;save("DragAudioSegments",segments);}
-    else if(id==toggleFromStartId && segments){fromHead=!fromHead;save("PlayFromSegmentStart",fromHead);}
-    else if(segments && id>=firstMinimumId && id<toggleFromStartId){
-        minIndex=id-firstMinimumId;save("MinSegmentMs",minima[minIndex].ms);selected.reset();
-    } else if(skip && id>=firstGapId && id<=firstGapId+std::size(minima)){
+    else if(isThresholdCommand(id)){
+        if(!skip || thresholdIndex==id-firstThresholdId)return true;
+        thresholdIndex=id-firstThresholdId;
+        const int db=silenceThresholds[thresholdIndex];
+        audition::setSilenceThreshold(db);
+        save(thresholdKey,db);
+    }
+    else if(id==toggleSegmentsId && skip){segments=!segments;save("DragAudioSegments",segments);}
+    else if(id==toggleFromStartId && skip && segments){fromHead=!fromHead;save("PlayFromSegmentStart",fromHead);}
+    else if(skip && id>=firstGapId && id<=firstGapId+std::size(minima)){
+        if(press)cancel();
         gapIndex=id-firstGapId;int ms=gapIndex?minima[gapIndex-1].ms:0;
         save("MinSilenceMs",ms);audition::setMinimumSilence(ms);
     } else return false;
@@ -344,7 +376,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
             return 0;
         }
         if(popup && (menu==popup || menu==GetSubMenu(popup,gapMenuIndex) ||
-                      menu==GetSubMenu(popup,minMenuIndex))){checks(popup);return 0;}
+                      menu==GetSubMenu(popup,thresholdMenuIndex))){checks(popup);return 0;}
         auto result=next(h,msg,w,l);
         extendNativeMenu(menu);
         for(int i=0;i<GetMenuItemCount(menu);++i)extendNativeMenu(GetSubMenu(menu,i));
@@ -377,40 +409,43 @@ bool commitSelection(silence::Span span){
     SendMessage(explorer,WM_TIMER,300,0);
     return false;
 }
-void cancel(){
-    press.reset();
-    if(GetCapture()==wave)ReleaseCapture();
+std::optional<SegmentView> segmentView(int& height){
+    audition::PreviewLayout layout;
+    const auto minimum=audition::activeSilenceMinimum();
+    if(!analysis || !minimum || !audition::previewLayout(explorer,wave,layout))return {};
+    height=std::max(0,int(layout.client.bottom)-20);
+    return SegmentView{*analysis,*minimum,reversed,layout.origin,layout.width,int(layout.client.right)};
 }
 LRESULT preview(HWND h,UINT msg,WPARAM w,LPARAM l){
     auto next=waveProc;
     if(msg==WM_DESTROY){detach();return next(h,msg,w,l);}
     if(msg==WM_SIZE || msg==WM_MOVE)preview_panel::relayout();
     if(msg==WM_PAINT){auto result=next(h,msg,w,l);if(analysis && h==wave)painted(h);return result;}
-    if(!segments || audition::forwardingClick(h))return next(h,msg,w,l);
+    if(!skip || !segments || audition::forwardingClick(h))return next(h,msg,w,l);
     int x=GET_X_LPARAM(l),y=GET_Y_LPARAM(l);
     if(msg==WM_LBUTTONDOWN && !(GetAsyncKeyState(VK_SHIFT)&0x8000) &&
        !(GetAsyncKeyState(VK_CONTROL)&0x8000) && !(GetAsyncKeyState(VK_MENU)&0x8000)){
         refreshSource();
-        auto view=drawing(true);
-        selected.reset();
-        if(y>=0 && y<view.height)for(auto& block:view.blocks)
-            if(x>=block.left && x<block.right){selected=block.span;break;}
-        repaint(false,true);
-        if(selected){SetFocus(h);press=Press{x,y,w};SetCapture(h);return 0;}
+        int height{};
+        if(auto view=segmentView(height);view && y>=1 && y<height && x>=0 && x<view->pixels){
+            const auto span=view->audioAt(x);
+            SetFocus(h);press=Press{x,y,w,span};SetCapture(h);return 0;
+        }
     }
-    if(press && selected){
+    if(press){
         auto down=*press;
-        auto span=*selected;
         if(msg==WM_CAPTURECHANGED || msg==WM_KILLFOCUS)press.reset();
         else if(msg==WM_MOUSEMOVE){
-            if(std::abs(x-down.x)<4 && std::abs(y-down.y)<4)return 0;
+            if(down.discarded || (std::abs(x-down.x)<4 && std::abs(y-down.y)<4))return 0;
+            if(!down.span){press->discarded=true;return 0;}
             cancel();
-            if(!commitSelection(span))return 0;
+            if(!commitSelection(*down.span))return 0;
             next(h,WM_LBUTTONDOWN,down.keys,MAKELPARAM(down.x,down.y));
             return next(h,msg,w,l);
         } else if(msg==WM_LBUTTONUP){
             cancel();
-            if(fromHead && audition::playSegment(explorer,reversed?1-span.end:span.begin))return 0;
+            if(down.discarded)return 0;
+            if(fromHead && down.span && audition::playSegment(explorer,reversed?1-down.span->end:down.span->begin))return 0;
             auto pt=MAKELPARAM(down.x,down.y);
             next(h,WM_LBUTTONDOWN,down.keys,pt);
             return next(h,WM_LBUTTONUP,w,pt);
@@ -441,7 +476,7 @@ void detach(){
     removeColumns();
     explorer=list=wave=nullptr;
     popup=bar=nullptr;waveProc=parentProc=nullptr;
-    selected.reset();source.clear();visible.clear();analysis.reset();cursor.reset();
+    source.clear();visible.clear();analysis.reset();cursor.reset();
     audition::reset();rows.reset(nullptr,nullptr,nullptr);
     changing=false;
 }
@@ -519,11 +554,10 @@ Drawing drawing(bool previewOnly){
     Drawing d;
     if(!explorer)return d;
     if(previewOnly){
-        audition::PreviewLayout layout;
-        if(analysis && audition::previewLayout(explorer,wave,layout)){
-            d.height=std::max(0,int(layout.client.bottom)-20);
-            d.blocks=project(analysis.get(),minima[minIndex].ms,reversed,layout.origin,layout.width,layout.client.right);
-            d.selected=selected;
+        if(auto view=segmentView(d.height)){
+            d.blocks=view->silenceBlocks();
+            const auto bg=previewBackground();
+            d.silenceStyle=silenceStyle(GetRValue(bg),GetGValue(bg),GetBValue(bg));
         }
     } else if(!changing){
         if(fileGrid && count()>0)d.gridColor=color("genlist_grid",GetSysColor(COLOR_3DSHADOW));
@@ -581,13 +615,12 @@ bool initialize(reaper_plugin_info_t* info){
     loadColumns(read);covers::init(fn);
     preview_panel::init(fn,peaks);
     preview_path::enabled=*setting(previewPathKey)!='0';
+    thresholdIndex=savedThresholdIndex(setting(thresholdKey));
+    audition::setSilenceThreshold(silenceThresholds[thresholdIndex]);
     skip=*setting("SkipSilence")!='0';
     segments=*setting("DragAudioSegments")=='1';
     fromHead=*setting("PlayFromSegmentStart")!='0';
-    for(unsigned i=0;i<std::size(minima);i++){
-        if(atoi(setting("MinSegmentMs"))==minima[i].ms) minIndex=i;
-        if(atoi(setting("MinSilenceMs"))==minima[i].ms) gapIndex=i+1;
-    }
+    gapIndex=savedGapIndex(setting("MinSilenceMs"));
     audition::setSkipSilence(skip);
     audition::setMinimumSilence(gapIndex?minima[gapIndex-1].ms:0);
     return true;

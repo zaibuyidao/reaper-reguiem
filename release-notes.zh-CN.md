@@ -1,5 +1,12 @@
 # Requiem 更新日志
 
+## 0.0.27
+
+- **Skip silence during preview** 用半透明色块标出会跳过的静音，色块明暗随波形背景调整。
+- **Drag audio segments** 使用同一组静音边界。拖动未着色的片段即可插入编排视图，短暂停顿会保留在片段内。移除了 **Skip segments shorter than**。
+- 新增 **Silence threshold** 菜单，提供六档电平阈值，默认 −90 dBFS。
+- **Minimum silence to skip** 新增 600 ms，移除 1 至 5 秒选项。原先选择秒数的用户将使用 600 ms。
+
 ## 0.0.26
 
 - 打开尚未建立封面索引的数据库时，Artwork 页签会先询问。选择 **Build index** 仅索引当前数据库，或选择 **Later** 暂缓。

@@ -61,11 +61,20 @@ void draw(HWND h,bool preview) {
     auto dc=BeginPaint(h,&ps);
     if(!dc)return;
     RECT bounds{};GetClientRect(h,&bounds);
-    for(auto& block:d.blocks) {
-        bool active=d.selected && d.selected->begin==block.span.begin;
-        RECT rect{block.left,1,block.right,d.height};
-        auto brush=CreateSolidBrushAlpha(RGB(40,135,216),active?.45f:.20f);
-        FillRect(dc,&rect,brush);DeleteObject(brush);
+    if(!d.blocks.empty()){
+        const auto style=d.silenceStyle;
+        const auto ink=RGB(style.gray,style.gray,style.gray);
+        auto fill=CreateSolidBrushAlpha(ink,style.fillAlpha/255.f);
+        auto edge=CreateSolidBrushAlpha(ink,style.edgeAlpha/255.f);
+        for(auto& block:d.blocks){
+            RECT rect{block.left,1,block.right,d.height};
+            FillRect(dc,&rect,fill);
+            if(block.left>0){RECT line{block.left,1,block.left+1,d.height};FillRect(dc,&line,edge);}
+            if(block.right<bounds.right && block.right-block.left>1){
+                RECT line{block.right-1,1,block.right,d.height};FillRect(dc,&line,edge);
+            }
+        }
+        DeleteObject(fill);DeleteObject(edge);
     }
     int header=preview?0:SWELL_GetListViewHeaderHeight(h);
     for(auto& item:d.pictures) {
