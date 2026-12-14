@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.23
+
+- Fixed missing Waveform previews when multiple databases share a name. Switching between copies now uses the selected database.
+- The radar now appears as soon as it is enabled, even before playback. The current preview takes priority over background waveform loading.
+
 ## 0.0.22
 
 - The Waveform column and radar overview now use REAPER’s native waveform renderer. The file list caches recently viewed waveforms for faster scrolling back through large lists.

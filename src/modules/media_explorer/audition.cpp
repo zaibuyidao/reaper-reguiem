@@ -322,6 +322,10 @@ bool autoPlayEnabled() {
     return toggle(explorerSection,autoPlay)==1;
 }
 bool doubleClickPreviews() {return toggle && toggle(explorerSection,40066)==1;}
+std::optional<Cursor> pendingSeek(HWND explorer) {
+    if(!pending || pending->explorer!=explorer || ticks()>=pending->deadline)return {};
+    return Cursor{pending->path,pending->fraction};
+}
 void cancelSeek() { endRequest(); }
 
 bool seek(HWND explorer,int row,const std::wstring& path,double fraction) {

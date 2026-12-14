@@ -48,11 +48,11 @@ public:
     PeakCache& operator=(const PeakCache&) = delete;
     bool init(void* (*getFunc)(const char*));
     void setVisible(const std::vector<std::wstring>& paths) {
-        if(rows_!=paths){rows_=paths; refresh();}
+        if(rows_!=paths){rows_=paths; refresh(true);}
     }
     // Keep the preview first even when the file list scrolls or is hidden.
     void setPreview(const std::wstring& path) {
-        if(preview_!=path){preview_=path; refresh();}
+        if(preview_!=path){preview_=path; refresh(false);}
     }
     bool tick();
     const Waveform* find(const std::wstring& path) const;
@@ -61,12 +61,12 @@ public:
 private:
     std::vector<std::wstring> rows_;
     std::wstring preview_;
-    void setWanted(const std::vector<std::wstring>& paths);
-    void refresh() {
-        if(preview_.empty())return setWanted(rows_);
+    void setWanted(const std::vector<std::wstring>& paths,bool rowsChanged);
+    void refresh(bool rowsChanged) {
+        if(preview_.empty())return setWanted(rows_,rowsChanged);
         std::vector<std::wstring> paths{preview_};
         for(const auto& path:rows_)if(path!=preview_)paths.push_back(path);
-        setWanted(paths);
+        setWanted(paths,rowsChanged);
     }
     struct Impl;
     std::unique_ptr<Impl> impl_;

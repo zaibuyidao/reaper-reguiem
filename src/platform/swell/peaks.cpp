@@ -22,6 +22,7 @@ struct PeakCache::Impl {
     std::map<std::wstring,Entry> cache;
     std::vector<std::wstring> wanted;
     Time::time_point loadAfter{};
+    std::wstring priority;
     std::thread worker;
     std::mutex mutex;
     std::condition_variable ready;
@@ -32,7 +33,7 @@ struct PeakCache::Impl {
     bool visible(const std::wstring& path) const {
         return std::find(wanted.begin(),wanted.end(),path)!=wanted.end();
     }
-    std::shared_ptr<Waveform> build(const std::wstring& path) {
+    std::shared_ptr<Waveform> build(const std::wstring& path,bool& interrupted) {
         std::unique_ptr<PCM_source,decltype(destroy)> src(open(silence::utf8(path).c_str(),false),destroy);
         if(!src || !src->IsAvailable()) return {};
         int channels=src->GetNumChannels();
@@ -45,7 +46,15 @@ struct PeakCache::Impl {
         result->bins.resize(1024);
         std::vector<ReaSample> data(8192*channels);
         for(int64_t off=0;off<total;) {
-            { std::lock_guard guard(mutex); if(stop || !visible(path)) return {}; }
+            {
+                std::lock_guard guard(mutex);
+                // Yield a long background decode at a block boundary. It is
+                // still eligible for the next pass, not a failed cache entry.
+                if(stop || !visible(path) || (!priority.empty() && priority!=path)){
+                    interrupted=true;
+                    return {};
+                }
+            }
             PCM_source_transfer_t block{};
             block.time_s=off/rate;
             block.samplerate=rate;
@@ -69,27 +78,29 @@ struct PeakCache::Impl {
         std::unique_lock lock(mutex);
         while(!stop) {
             auto now=Time::now();
-            if(now<loadAfter){
+            if(priority.empty() && now<loadAfter){
                 const auto until=loadAfter;
                 ready.wait_until(lock,until);
                 continue;
             }
-            auto next=std::find_if(wanted.begin(),wanted.end(),[&](auto& key){
+            auto next=priority.empty()?std::find_if(wanted.begin(),wanted.end(),[&](auto& key){
                 auto it=cache.find(key);
                 return it==cache.end() || now-it->second.checked>std::chrono::seconds(5);
-            });
+            }):wanted.begin();
+            priority.clear();
             if(next==wanted.end()){ready.wait_for(lock,std::chrono::seconds(1));continue;}
             auto path=*next;
             auto previous=cache[path];
+            bool interrupted=false;
             lock.unlock();
             std::optional<silence::FileStamp> stamp;
             std::shared_ptr<Waveform> data;
             try {
                 stamp=silence::fileStamp(path);
-                if(stamp) data=previous.stamp==stamp && previous.data ? previous.data : build(path);
+                if(stamp) data=previous.stamp==stamp && previous.data ? previous.data : build(path,interrupted);
             } catch(...) {}
             lock.lock();
-            if(stop || !visible(path)) {
+            if(interrupted || stop || !visible(path)) {
                 if(!previous.data)cache.erase(path);
                 continue;
             }
@@ -119,18 +130,20 @@ bool PeakCache::init(void* (*fn)(const char*)) {
     s.worker=std::thread([&s]{s.run();});
     return true;
 }
-void PeakCache::setWanted(const std::vector<std::wstring>& paths){
+void PeakCache::setWanted(const std::vector<std::wstring>& paths,bool rowsChanged){
     auto& s=*impl_;
     std::lock_guard guard(s.mutex);
-    if(s.wanted!=paths){
-        // Let fast scrolls pass without opening every file under the scrollbar.
-        // Preview requests and painting from the cache do not need to wait.
-        const bool previewPending=!preview_.empty() && !s.cache.count(preview_);
-        s.loadAfter=previewPending || s.wanted.empty()?Impl::Time::time_point{}:
+    if(rowsChanged && s.wanted==paths)return;
+    if(rowsChanged){
+        s.loadAfter=s.wanted.empty()?Impl::Time::time_point{}:
                     Impl::Time::now()+std::chrono::milliseconds(90);
-        s.wanted=paths;
-        s.ready.notify_one();
+    }else{
+        // The preview always occupies the first slot, even if it was already
+        // the first visible row when the user clicked it.
+        s.priority=s.cache.count(preview_)?std::wstring{}:preview_;
     }
+    s.wanted=paths;
+    s.ready.notify_one();
 }
 const Waveform* PeakCache::find(const std::wstring& path)const {
     auto& s=*impl_;

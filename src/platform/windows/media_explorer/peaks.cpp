@@ -345,6 +345,20 @@ struct PeakCache::Impl {
     std::array<std::deque<Probe>,2> requests;
     std::deque<Observed> results;
 
+    // Called under mutex on the UI thread. Only enqueue work here; disk
+    // access, including checking for an existing .reapeaks, stays on the worker.
+    void probe(const std::wstring& path,Clock::time_point now,bool preview) {
+        auto& e=entries[path];
+        if(!e.use)e.use=++sequence;
+        if (!e.checkedType) { e.audio=accepts(path); e.checkedType=true; }
+        if (!e.audio || e.ticket || e.nextProbe>now || (e.waitForSlot && slot->busy)) return;
+        e.ticket=++sequence;
+        const int drive=driveLetter(path);
+        auto& queue=requests[drive<0 || slowDrives[drive].load(std::memory_order_relaxed) ? 1 : 0];
+        Probe request{path,e.ticket,e.stamp,!e.wave.bins.empty() || e.staged!=nullptr};
+        if(preview) queue.push_front(std::move(request));
+        else queue.push_back(std::move(request));
+    }
     void worker(unsigned lane) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         for (;;) {
@@ -529,17 +543,17 @@ bool PeakCache::init(void* (*fn)(const char*)) {
     impl_ = std::move(s);
     return true;
 }
-void PeakCache::setWanted(const std::vector<std::wstring>& paths) {
+void PeakCache::setWanted(const std::vector<std::wstring>& paths,bool rowsChanged) {
     if (!impl_) return;
     auto& s = *impl_;
     std::vector<std::wstring> view;
     std::unordered_set<std::wstring> live;
     for (const auto& path : paths) if (!path.empty() && live.insert(path).second) view.push_back(path);
-    if (view == s.visible) return;
+    if (rowsChanged && view == s.visible) return;
     auto previous=std::move(s.visible);
     s.visible = std::move(view);
     s.wanted = std::move(live);
-    s.lastViewChange = Clock::now();
+    if (rowsChanged) s.lastViewChange = Clock::now();
     // The host stops calling tick() when Details is closed/hidden.
     if (s.visible.empty()) s.forgetSource();
     {
@@ -560,6 +574,16 @@ void PeakCache::setWanted(const std::vector<std::wstring>& paths) {
                 if(e!=s.entries.end() && e->second.ticket==it->ticket) e->second.ticket=0;
                 it=lane.erase(it);
             }
+        if (!rowsChanged && !preview_.empty()) {
+            // Promote a row already waiting in either I/O lane, or submit it
+            // immediately without waiting for the next list refresh.
+            for(auto& lane:s.requests) {
+                auto it=std::find_if(lane.begin(),lane.end(),[&](const Probe& p){return p.path==preview_;});
+                if(it!=lane.end())std::rotate(lane.begin(),it,it+1);
+            }
+            s.probe(preview_,Clock::now(),true);
+            s.ready.notify_all();
+        }
     }
     for(const auto& path:previous) if(!s.wanted.count(path)) {
         auto e=s.entries.find(path);
@@ -580,16 +604,10 @@ bool PeakCache::tick() {
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         observed.swap(s.results);
-        if (settled) for (const auto& path : s.visible) {
-            auto& e = s.entries[path];
-            if(!e.use)e.use=++s.sequence;
-            if (!e.checkedType) { e.audio=s.accepts(path); e.checkedType=true; }
-            if (!e.audio) continue;
-            if (e.ticket || e.nextProbe > now || (e.waitForSlot && s.slot->busy)) continue;
-            e.ticket = ++s.sequence;
-            const int drive=driveLetter(path);
-            const unsigned lane=(drive<0 || s.slowDrives[drive].load(std::memory_order_relaxed)) ? 1u : 0u;
-            s.requests[lane].push_back({path, e.ticket, e.stamp, !e.wave.bins.empty() || e.staged!=nullptr});
+        if (settled) {
+            for (const auto& path : s.visible) s.probe(path,now,path==preview_);
+        } else if (!preview_.empty()) {
+            s.probe(preview_,now,true);
         }
         if (!s.requests[0].empty() || !s.requests[1].empty()) s.ready.notify_all();
     }
@@ -625,17 +643,23 @@ bool PeakCache::tick() {
             dirty |= s.wanted.count(r.request.path) != 0;
         }
     }
-    if (!settled) return dirty;
+    // The scroll delay applies only to rows. A preview can use the native
+    // peak builder as soon as the worker has checked the file.
+    auto pending=[&](const std::wstring& path){
+        const auto& e=s.entries.at(path);
+        return ((e.local && s.localPeakStore) || e.staged) && e.stamp.size &&
+               e.wave.bins.empty() && e.nextAttempt<=now;
+    };
     s.trim();
+    if (!settled && (preview_.empty() || !pending(preview_))) return dirty;
+    if (s.job.source && !preview_.empty() && s.job.path!=preview_ && pending(preview_))
+        s.forgetSource();
     const auto deadline = Clock::now() + std::chrono::milliseconds(2);
     do {
         if (!s.job.source) {
-            auto p = std::find_if(s.visible.begin(), s.visible.end(), [&](const auto& path) {
-                const auto& e = s.entries.at(path);
-                return ((e.local && s.localPeakStore) || e.staged) && e.stamp.size &&
-                       e.wave.bins.empty() && e.nextAttempt <= now;
-            });
-            if (p == s.visible.end()) break;
+            auto end=settled?s.visible.end():s.visible.begin()+1;
+            auto p=std::find_if(s.visible.begin(),end,pending);
+            if(p==end)break;
             if (!s.start(*p, s.entries.at(*p))) continue;
             if (Clock::now() >= deadline) break;
         }

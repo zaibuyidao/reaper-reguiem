@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -155,20 +156,30 @@ bool plainFile(std::string_view tail) {
 using Database=RowResolver::Database;
 std::vector<Database> databases(const std::wstring& resource) {
     std::ifstream ini(nativePath(resource)/"reaper.ini",std::ios::binary);
-    std::map<std::string,std::string> slots,labels;
+    // Shortcut order is numeric, including when there are more than ten entries.
+    std::map<int,std::string> slots,labels;
+    int count=-1;
     bool inSection=false;
     for (std::string line;std::getline(ini,line);) {
         if (!line.empty() && line.back()=='\r') line.pop_back();
         if (line.size()>=3 && line.compare(0,3,"\xef\xbb\xbf")==0) line.erase(0,3);
         if (!line.empty() && line.front()=='[') { inSection=line==media::explorerSection; continue; }
-        if (!inSection || line.compare(0,8,"Shortcut")!=0) continue;
+        if (!inSection) continue;
+        if (line.compare(0,12,"NbShortcuts=")==0) {
+            std::from_chars(line.data()+12,line.data()+line.size(),count);
+            continue;
+        }
+        if (line.compare(0,8,"Shortcut")!=0) continue;
         auto eq=line.find('=');
         size_t pos=line.size()>8 && line[8]=='T' ? 9 : 8;
         if (eq==line.npos || pos>=eq || line.find_first_not_of("0123456789",pos)!=eq) continue;
-        (pos==9?labels:slots)[line.substr(pos,eq-pos)]=line.substr(eq+1);
+        int slot{};
+        if (std::from_chars(line.data()+pos,line.data()+eq,slot).ec==std::errc{})
+            (pos==9?labels:slots)[slot]=line.substr(eq+1);
     }
     std::vector<Database> result;
     for (auto& slot:slots) {
+        if (count>=0 && slot.first>=count) break;
         fs::path name=nativePath(wide(slot.second));
         if (name.has_parent_path() || !equal(widePath(name.extension()),L".ReaperFileList")) continue;
         auto label=labels.find(slot.first);
@@ -176,16 +187,44 @@ std::vector<Database> databases(const std::wstring& resource) {
     }
     return result;
 }
-fs::path databaseFile(const std::wstring& resource, const std::wstring& location,
-                      const std::vector<Database>& shortcuts) {
-    fs::path result;
-    for (const auto& db:shortcuts) {
-        if (!equal(db.name,location) && !equal(db.label,location)) continue;
-        auto candidate=nativePath(resource)/"MediaDB"/nativePath(db.name);
-        if (!result.empty() && result!=candidate) return {};
-        result=std::move(candidate);
+// REAPER shows the same location for shortcuts with identical labels. Count
+// only matching roots, since built-in tree items can precede the shortcuts.
+int selectedOccurrence(HWND tree,HTREEITEM selected,const std::wstring& location) {
+    if (!selected || TreeView_GetParent(tree,selected)) return -1;
+    TVITEM item{};
+    item.mask=TVIF_HANDLE|TVIF_TEXT;
+#ifdef _WIN32
+    wchar_t text[4096]{};
+#else
+    char text[4096]{};
+#endif
+    item.pszText=text;
+    item.cchTextMax=4096;
+    int occurrence=0;
+    for (auto node=TreeView_GetRoot(tree);node;node=TreeView_GetNextSibling(tree,node)) {
+        item.hItem=node;
+        if (!TreeView_GetItem(tree,&item)) return -1;
+#ifdef _WIN32
+        bool matches=equal(text,location);
+#else
+        bool matches=equal(wide(text),location);
+#endif
+        if (node==selected) return matches?occurrence:-1;
+        if (matches) ++occurrence;
     }
-    if (!result.empty()) return result;
+    return -1;
+}
+fs::path databaseFile(const std::wstring& resource, const std::wstring& location,
+                      const std::vector<Database>& shortcuts,int occurrence=-1) {
+    const Database* match=nullptr;
+    int index=0;
+    for (const auto& db:shortcuts) {
+        if (equal(db.name,location)) return nativePath(resource)/"MediaDB"/nativePath(db.name);
+        if (!equal(db.label,location)) continue;
+        if (!match || index==occurrence) match=&db;
+        ++index;
+    }
+    if (match) return nativePath(resource)/"MediaDB"/nativePath(match->name);
 
     // Media Explorer can open a copied database without a shortcut. In that
     // case its location is "DB: <filename without extension>".
@@ -302,6 +341,8 @@ struct RowResolver::Impl {
     HWND explorer{},list{};
     RowResolver::ToggleState toggle{};
     std::wstring resource,location,query;
+    HTREEITEM selection{};
+    int occurrence=-1,wantOccurrence=-1;
     bool reading{};
     int recursive{-1},leading{-1};
     std::atomic<std::uint64_t> revision{0};
@@ -326,6 +367,7 @@ struct RowResolver::Impl {
     void request() {
         {std::lock_guard lock(mutex);
          ++revision; wantResource=resource; wantLocation=absolute(std::wstring_view(location)) ? L"" : location;
+         wantOccurrence=occurrence;
          database=equal(std::wstring_view(wantLocation).substr(0,4),L"DB: ");
          ready.reset(); ++published; active.reset();}
         changed.notify_one();
@@ -333,7 +375,19 @@ struct RowResolver::Impl {
     bool refreshIndex(std::wstring next){
         slashes(next);
         bool moved=location!=next;
-        if(moved){location=std::move(next);request();}
+        auto tree=next.empty() || absolute(std::wstring_view(next)) ? nullptr : GetDlgItem(explorer,1000);
+        auto selected=tree ? selectedShortcut(tree) : nullptr;
+        if(moved || selection!=selected){
+            selection=selected;
+            auto index=selectedOccurrence(tree,selected,next);
+            // A temporary loss of selection while the tree rebuilds is not a navigation.
+            if(moved || (index>=0 && occurrence!=index)){
+                location=std::move(next);
+                occurrence=index;
+                request();
+                moved=true;
+            }
+        }
         std::lock_guard lock(mutex);
         if(consumed==published)return moved;
         consumed=published;
@@ -367,11 +421,12 @@ struct RowResolver::Impl {
             bool moved=current!=revision;
             current=revision;
             auto loc=wantLocation,dir=wantResource;
+            int index=wantOccurrence;
             lock.unlock();
             if (moved) lastFile.clear();
             if (loc.empty()) continue;
             try {
-                auto file=databaseFile(dir,loc,databases(dir));
+                auto file=databaseFile(dir,loc,databases(dir),index);
                 std::error_code ec;
                 auto mtime=fs::last_write_time(file,ec);
                 if (ec) file.clear();

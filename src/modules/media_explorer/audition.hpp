@@ -27,6 +27,7 @@ void setMinimumSilence(int ms);
 bool autoPlayEnabled();
 bool doubleClickPreviews();
 bool seek(HWND explorer, int row, const std::wstring& absolutePath, double fraction);
+std::optional<Cursor> pendingSeek(HWND explorer);
 void cancelSeek();
 std::optional<Cursor> cursor(HWND explorer);
 void observeCommand(HWND explorer, unsigned command);

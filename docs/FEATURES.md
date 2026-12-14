@@ -108,7 +108,7 @@ With both columns visible in the default layout, REAPER’s built-in columns fol
 
 **Waveform** shows the entire audio file. Click a point on the waveform to preview from that position. Click and double-click behavior follows Media Explorer’s playback settings.
 
-REAPER draws the waveform, and Requiem adapts its color to the row’s selection state. Requiem caches recently viewed waveforms so they can reappear as soon as you scroll back.
+REAPER draws the waveform, and Requiem adapts its color to the row’s selection state. Requiem caches recently viewed waveforms so they can reappear as soon as you scroll back. When several databases have the same name, Requiem uses the selected database to resolve the files in the list.
 
 ### Artwork
 
@@ -142,6 +142,8 @@ The cover fits within a 130 px wide area and the height of the preview pane, pre
 ### Radar overview
 
 Enable **Requiem → Show radar overview in preview** to see the whole file as a circular waveform on the left. Requiem wraps the waveform drawn by REAPER into a ring. The hand moves clockwise from the top. Click the ring to seek, even when the main waveform is zoomed in. The radar works with the Waveform column hidden.
+
+The radar appears immediately when enabled. Until you load a file, it shows an empty ring and time placeholders. The current preview takes priority over background waveform loading.
 
 Above the ring, **Current** shows the playback position, **In** and **Out** mark the selection boundaries, and **Duration** shows the selection length. With no selection, the range covers the entire file. Timecode follows the project frame rate.
 

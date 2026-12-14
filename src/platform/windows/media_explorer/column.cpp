@@ -971,7 +971,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
                     && lastPlayedClick.row==down.row && samePath(lastPlayedClick.path,down.path)
                     && GetTickCount64()-lastPlayedClick.when<=GetDoubleClickTime();
                 if(!alreadyPlaying && (down.doubleClick ? audition::doubleClickPreviews() : audition::autoPlayEnabled())
-                    && audition::seek(explorer,down.row,down.path,f))
+                    && preview_panel::seekFromRow(explorer,down.row,down.path,f))
                     lastPlayedClick={h,down.row,down.path,GetTickCount64()};
             }
             setArrow();
@@ -1016,6 +1016,10 @@ void service() {
     if(!list) return;
     attachWaveformMenu();
     computer_tree::update(explorer);
+    // Consume completed probes before rendering the radar, including when
+    // the Waveform column is hidden. Tick the shared cache only once.
+    const bool radar=preview_panel::radar();
+    const bool radarChanged=radar && peaks.tick();
     if(preview_path::enabled || preview_panel::active()){
         bool reversed=false;
         audition::Timing timing;
@@ -1027,7 +1031,6 @@ void service() {
     sidebar::update(explorer);
     right_sidebar::update(explorer,list,resolver);
     preview_segments::update(explorer,dragSegments);
-    if(preview_panel::radar() && waveColumn<0)peaks.tick();
     if(!details(list) || std::all_of(extras.begin(),extras.end(),[](auto& c){return c.hidden;})) {
         if(anyColumn())removeColumns();
         if(auditionReady && skipSilence) audition::cursor(explorer);
@@ -1063,7 +1066,7 @@ void service() {
         }
     }
     if(covers::changed())invalidateColumn(artwork.index);
-    if(waveColumn>=0 && peaks.tick()) {
+    if(waveColumn>=0 && (radar?radarChanged:peaks.tick())) {
         for(auto& row:visible) {
             RECT r{};
             const auto* wave=row.path.empty()?nullptr:peaks.find(row.path);

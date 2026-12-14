@@ -556,7 +556,7 @@ bool clickRow(int x,int y,bool twice){
             if(!(twice?audition::doubleClickPreviews():audition::autoPlayEnabled()))return false;
             double fraction=std::clamp(double(x-r.left-3)/(r.right-r.left-7),0.,1.);
             auto path=row.second;
-            return audition::seek(explorer,row.first,path,fraction);
+            return preview_panel::seekFromRow(explorer,row.first,path,fraction);
         }
     }
     return false;

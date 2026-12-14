@@ -25,6 +25,15 @@ bool usable(std::wstring_view name) {
         name.compare(0, 3, L"..\\") == 0 || name == L".." || name == L".") return false;
     return true;
 }
+HTREEITEM selectedShortcut(HWND tree) {
+    // On restore and shortcut commands REAPER can highlight a database
+    // without moving the keyboard caret returned by TreeView_GetSelection.
+    auto caret=TreeView_GetSelection(tree);
+    if (caret && (TreeView_GetItemState(tree,caret,TVIS_SELECTED)&TVIS_SELECTED)) return caret;
+    for (auto node=TreeView_GetRoot(tree);node;node=TreeView_GetNextSibling(tree,node))
+        if (TreeView_GetItemState(tree,node,TVIS_SELECTED)&TVIS_SELECTED) return node;
+    return nullptr;
+}
 std::wstring title(HWND hwnd) {
     int n = hwnd ? GetWindowTextLengthW(hwnd) : 0;
     if (n <= 0 || n > 32767) return {};

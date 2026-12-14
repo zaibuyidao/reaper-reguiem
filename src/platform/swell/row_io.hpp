@@ -11,6 +11,7 @@ bool usable(std::wstring_view v){
 }
 fs::path nativePath(const std::wstring& s){return fs::path(silence::utf8(s));}
 std::wstring widePath(const fs::path& p){return wide(p.native());}
+HTREEITEM selectedShortcut(HWND tree){return TreeView_GetSelection(tree);}
 std::wstring title(HWND hwnd){
     char buf[8192]{};
     if(hwnd) GetWindowText(hwnd,buf,sizeof(buf));

@@ -220,8 +220,20 @@ void detach(){
     }else if(artwork())covers::preview({});
     restore();
 }
+bool seekFromRow(HWND explorer,int row,const std::wstring& path,double fraction){
+    if(!audition::seek(explorer,row,path,fraction))return false;
+    if(radar()){
+        // Paint from the clicked row's cached peaks on this input event.
+        bool reversed=false;
+        audition::Timing timing;
+        audition::previewSource(explorer,reversed,nullptr,nullptr,&timing);
+        timing.fraction=reversed?1.-fraction:fraction;
+        update(explorer,path,reversed,timing);
+    }
+    return true;
+}
 void update(HWND explorer,const std::wstring& path,bool reversed,const audition::Timing& timing){
-    auto current=active() && explorer && !path.empty()?GetDlgItem(explorer,1046):nullptr;
+    auto current=active() && explorer && (radar() || !path.empty())?GetDlgItem(explorer,1046):nullptr;
     if(!current || !IsWindowVisible(current) || GetParent(current)!=explorer){
         if(wave || panel)detach();
         return;
@@ -229,8 +241,17 @@ void update(HWND explorer,const std::wstring& path,bool reversed,const audition:
     if(wave && current!=wave)detach();
     bool changed=false;
     if(radar()){
-        peaks->setPreview(path);
-        changed=overview::update(path,peaks->find(path),reversed,timing);
+        // Until REAPER finishes switching files its last-played API can
+        // still report the previous file. Use the live seek request only.
+        auto pending=audition::pendingSeek(explorer);
+        const auto& source=pending?pending->path:path;
+        auto clock=timing;
+        if(pending){
+            clock={};
+            clock.fraction=reversed?1.-pending->fraction:pending->fraction;
+        }
+        peaks->setPreview(source);
+        changed=overview::update(source,source.empty()?nullptr:peaks->find(source),reversed,clock);
     }else{
         covers::preview(path);
         auto image=covers::find(path);
