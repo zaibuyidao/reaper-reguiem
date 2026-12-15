@@ -199,11 +199,16 @@ void display(){
     view=std::move(next);
     scoreColumn.hidden=false;
     scoreColumn.position=0;
-    std::wstring caption=L"Similarity: ";
-    if(!pane.prompt.empty())caption=L"Text search: "+audition::decode(pane.prompt.c_str());
-    else if(pane.selected()==1){
-        for(auto& ref:pane.refs)if(ref.selected)caption+=ref.label();
-    }else caption+=std::to_wstring(pane.selected())+(pane.matchAll?L" · all":L" · any");
+    std::wstring caption;
+    if(!pane.combine && !pane.prompt.empty()){
+        caption=L"Text search: "+audition::decode(pane.prompt.c_str());
+    }else{
+        caption=pane.combine?L"Audio + text: ":L"Similarity: ";
+        if(pane.selected()==1){
+            for(auto& ref:pane.refs)if(ref.selected)caption+=ref.label();
+        }else caption+=std::to_wstring(pane.selected())+(pane.matchAll?L" · all":L" · any");
+        if(pane.combine)caption+=L" · "+audition::decode(pane.prompt.c_str());
+    }
     search_tags::setResultTag({std::move(caption),closeResults});
     setOrder(track+1);
     removeView(previous);

@@ -11,26 +11,39 @@
 
 namespace media::similarity {
 namespace {
-enum Control { Add=0x72e0, Clear, Scope, Top, Match, Search, Setup, Description, TextSearch };
+enum Control { Add=0x72e0, Clear, Scope, Top, Match, Search, Setup, Description, TextSearch, Combine, Balance };
 constexpr int limits[]={50,100,200,500};
 struct Controls {
-    HWND add{},clear{},scope{},top{},match{},search{},setup{},description{},textSearch{};
+    HWND add{},clear{},scope{},top{},match{},search{},setup{},description{},textSearch{},combine{},balance{};
     Scopes choices;
     int width=-1,height{},bar{},dark=-1;
-    bool multi{},busy{},retry{};
+    bool multi{},busy{},retry{},combined{};
 } controls;
 
 HWND child(int id,const char* text=nullptr){
 #ifdef _WIN32
+    if(id==Balance){
+        auto fader=CreateWindowExW(0,L"REAPERhfader",L"",WS_CHILD|WS_CLIPSIBLINGS|WS_TABSTOP,
+            0,0,120,24,pane.window,HMENU(INT_PTR(id)),nullptr,nullptr);
+        if(fader)return fader;
+    }
     const bool edit=id==Description;
-    auto h=CreateWindowExW(edit?WS_EX_CLIENTEDGE:0,edit?L"Edit":text?L"Button":L"ComboBox",
+    auto cls=edit?L"Edit":id==Balance?TRACKBAR_CLASSW:text?L"Button":L"ComboBox";
+    DWORD style=edit?ES_AUTOHSCROLL:id==Combine?BS_AUTOCHECKBOX:id==Balance?TBS_NOTICKS:
+                text?BS_PUSHBUTTON:WS_VSCROLL|CBS_DROPDOWNLIST;
+    auto h=CreateWindowExW(edit?WS_EX_CLIENTEDGE:0,cls,
         text?audition::decode(text).c_str():L"",
-        WS_CHILD|WS_CLIPSIBLINGS|WS_TABSTOP|(edit?ES_AUTOHSCROLL:text?0:WS_VSCROLL|CBS_DROPDOWNLIST),
+        WS_CHILD|WS_CLIPSIBLINGS|WS_TABSTOP|style,
         0,0,1,1,pane.window,HMENU(INT_PTR(id)),nullptr,nullptr);
     auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
     SendMessage(h,WM_SETFONT,font?font:LRESULT(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
     return h;
 #else
+    if(id==Combine)return SWELL_MakeCheckBox(text,id,0,0,180,24,BS_AUTOCHECKBOX);
+    if(id==Balance){
+        auto fader=SWELL_MakeControl("",id,"REAPERhfader",0,0,0,120,24,0);
+        return fader?fader:SWELL_MakeControl("",id,"msctls_trackbar32",0,0,0,120,24,0);
+    }
     if(id==Description)return SWELL_MakeEditField(id,0,0,80,24,0);
     if(text)return SWELL_MakeButton(0,text,id,0,0,80,24,0);
     return SWELL_MakeCombo(id,0,0,80,24,CBS_DROPDOWNLIST);
@@ -55,8 +68,13 @@ void submitText(){
         SetFocus(edit);
         return;
     }
+    if(pane.combine && !pane.selected()){
+        pane.message="Select reference audio";
+        pane.redraw();
+        return;
+    }
     pane.prompt=value.substr(first,value.find_last_not_of(' ')-first+1);
-    for(auto& ref:pane.refs)ref.selected=false;
+    if(!pane.combine)for(auto& ref:pane.refs)ref.selected=false;
     pane.search();
 }
 void appendChoice(HWND box,const std::string& text){
@@ -145,7 +163,14 @@ void createControls(){
     c.search=child(Search,"Audio search");
     c.setup=child(Setup,"Setup");
     c.description=child(Description,pane.prompt.c_str());
-    c.textSearch=child(TextSearch,"Text search");
+    c.textSearch=child(TextSearch,pane.combine?"Search both":"Text search");
+    c.combine=child(Combine,"Combine audio and text");
+    c.balance=child(Balance);
+    c.combined=pane.combine;
+    CheckDlgButton(pane.window,Combine,pane.combine?BST_CHECKED:BST_UNCHECKED);
+    SendMessage(c.balance,TBM_SETRANGE,TRUE,MAKELONG(0,100));
+    SendMessage(c.balance,TBM_SETTIC,0,50);
+    SendMessage(c.balance,TBM_SETPOS,TRUE,pane.textWeight);
 #ifdef _WIN32
     SendMessageW(c.description,EM_SETLIMITTEXT,1023,0);
     SendMessageW(c.description,EM_SETCUEBANNER,FALSE,LPARAM(L"Describe a sound in English"));
@@ -173,7 +198,7 @@ void syncControls(){
     int dark=GetGValue(bg==CLR_NONE?GetSysColor(COLOR_WINDOW):bg)<128;
     if(c.dark!=dark){
         c.dark=dark;
-        for(auto item:{c.add,c.clear,c.search,c.setup,c.description,c.textSearch})
+        for(auto item:{c.add,c.clear,c.search,c.setup,c.textSearch,c.combine})
             SetWindowTheme(item,dark?L"DarkMode_Explorer":L"Explorer",nullptr);
         for(auto item:{c.scope,c.top,c.match})
             SetWindowTheme(item,dark?L"DarkMode_CFD":L"Explorer",nullptr);
@@ -183,7 +208,15 @@ void syncControls(){
         for(auto box:{c.scope,c.top,c.match})SendMessage(box,CB_SETITEMHEIGHT,WPARAM(-1),b-6);
     }
 #endif
-    if(c.width==w && c.height==m.h && c.bar==b && c.multi==multi && c.busy==busy && c.retry==retry)return;
+    if(c.width==w && c.height==m.h && c.bar==b && c.multi==multi && c.busy==busy && c.retry==retry && c.combined==pane.combine)return;
+    if(c.combined!=pane.combine){
+        c.combined=pane.combine;
+#ifdef _WIN32
+        SetWindowTextW(c.textSearch,pane.combine?L"Search both":L"Text search");
+#else
+        SetWindowText(c.textSearch,pane.combine?"Search both":"Text search");
+#endif
+    }
     if(busy!=c.busy){
 #ifdef _WIN32
         SetWindowTextW(c.setup,busy?L"Cancel":L"Setup");
@@ -200,6 +233,14 @@ void syncControls(){
         // The themed button has a one-pixel outer margin on both sides.
         if(combo){++top;height=b*12;}
         else if(h!=controls.description){--left;++right;}
+        if(h==controls.combine){
+            // The native focus rectangle fills the checkbox below its top margin.
+            SIZE ideal{};
+            if(Button_GetIdealSize(h,&ideal) && ideal.cy>0){
+                height=std::min(b,int(ideal.cy)+1);
+                top+=(b-height+1)/2;
+            }
+        }
 #endif
         SetWindowPos(h,nullptr,left,top,right-left,height,SWP_NOACTIVATE|SWP_NOZORDER);
         ShowWindow(h,SW_SHOWNA);
@@ -215,6 +256,9 @@ void syncControls(){
     place(c.top,m.divider,b+6,w-3,true);
     place(c.description,left,2*b+9,end);
     place(c.textSearch,m.divider,2*b+9,w-3);
+    place(c.combine,left,3*b+12,w-3);
+    int side=m.weightLabelWidth()+4;
+    place(c.balance,side,m.sliderTop(),pane.combine?w-side:0);
     if(resized)populateScopes();
     place(c.search,3,m.footer+3,retry?m.audioSearchRight():0);
     place(c.setup,m.divider,m.footer+3,w-3);
@@ -225,9 +269,30 @@ void chooseDatabase(){
     SendMessage(controls.scope,CB_SHOWDROPDOWN,TRUE,0);
 #endif
 }
+void weightChanged(){
+    if(!pane.combine || !controls.balance)return;
+    int weight=std::clamp(int(SendMessage(controls.balance,TBM_GETPOS,0,0)),0,100);
+    if(weight==pane.textWeight)return;
+    pane.textWeight=weight;
+    Metrics m(pane.window);
+    RECT band{0,m.sliderTop(),m.w,m.sliderTop()+m.b};
+    InvalidateRect(pane.window,&band,FALSE);
+    if(!pane.prompt.empty() && pane.selected() && (results::active() || pane.worker.busy))
+        pane.reweightAt=std::chrono::steady_clock::now()+std::chrono::milliseconds(300);
+}
 void controlCommand(WPARAM w){
     auto& c=controls;
     int id=LOWORD(w),event=HIWORD(w);
+    if(id==Balance){weightChanged();return;}
+    if(id==Combine && !event){
+        bool enabled=IsDlgButtonChecked(pane.window,Combine)==BST_CHECKED;
+        if(pane.combine==enabled)return;
+        pane.combine=enabled;
+        // Keep the draft and the reference selection, retire the old query.
+        pane.prompt.clear();
+        closeResults();
+        return;
+    }
     if(id==Description){
 #ifdef _WIN32
         if(event==EN_SETFOCUS)sidebar::watchSearchEdit(c.description,submitText);

@@ -1,5 +1,7 @@
 #include "preview_io.hpp"
+#include "preview_range.hpp"
 #include <cmath>
+#include <cstring>
 
 namespace audition {
 namespace {
@@ -18,15 +20,22 @@ bool valid(HWND h) {
 bool previewLayout(HWND h, HWND wave, PreviewLayout& v) {
     if(!wave || wave!=GetDlgItem(h,1046) ) return false;
     GetClientRect(wave,&v.client);
-    if(
-       v.client.right<3 || v.client.right>32767 || v.client.bottom<3) return false;
+    if(v.client.right<3 || v.client.right>32767 || v.client.bottom<3) return false;
+    static const auto range=locatePreviewRange();
+    if(range.begin && range.end) {
+        double begin,end;
+        std::memcpy(&begin,range.begin,sizeof(begin));
+        std::memcpy(&end,range.end,sizeof(end));
+        if(v.setRange(begin,end)) return true;
+    }
+    // Fall back to the public bar on unrecognized Explorer builds.
     auto& sc=v.scroll;
     if(!scrollInfo || !scrollInfo(wave,SB_HORZ,&sc) || !sc.nPage || sc.nMax<=sc.nMin ||
        sc.nPos<sc.nMin || sc.nPos>sc.nMax) return false;
-    double range=double(sc.nMax)-sc.nMin;
-    v.width=sc.nPage/range;
-    v.origin=(sc.nPos-sc.nMin)/range;
-    return v.width>0 && v.width<=1+1/range;
+    const double extent=double(sc.nMax)-sc.nMin;
+    v.width=sc.nPage/extent;
+    v.origin=(sc.nPos-sc.nMin)/extent;
+    return v.width>0 && v.width<=1+1/extent;
 }
 void panPreview(HWND wave,int pan) {
     if(scrollPos) scrollPos(wave,SB_HORZ,pan,TRUE);

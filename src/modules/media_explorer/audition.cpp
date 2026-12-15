@@ -257,6 +257,23 @@ bool skipAt(HWND explorer,int fileMode,double selectionBegin,double selectionEnd
 }
 }
 
+bool PreviewLayout::setRange(double begin,double end) {
+    if(!(begin>=0 && begin<end && end<=1)) return false;
+    // The bar can lag after a reset and stops updating when hidden. Use
+    // MEpeaks' exact bounds for drawing and clicks. Only panning needs
+    // integer scroll units and the minimum thumb size.
+    origin=begin;
+    width=end-begin;
+    const int extent=client.right;
+    const int first=int(begin*extent);
+    const int page=std::min(extent,std::max(20,int(end*extent)-first));
+    scroll.nMin=0;
+    scroll.nMax=extent;
+    scroll.nPage=page;
+    scroll.nPos=std::min(first,extent-page);
+    return true;
+}
+
 bool playSegment(HWND explorer,double transport) {
     unsigned attempts=0;
     auto where=previewPoint(explorer,transport,attempts, -1.);

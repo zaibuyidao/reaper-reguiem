@@ -427,12 +427,15 @@ def save(db, changes):
     changes.clear()
 
 
-def ranking(db, sources, refs, limit, match_all, gpu, prompt=""):
+def ranking(db, sources, refs, limit, match_all, gpu, prompt="", text_weight=None):
     import heapq
     import numpy as np
-    if bool(prompt) == bool(refs):
+    if text_weight is not None:
+        if not refs or not prompt or not 0 <= text_weight <= 100:
+            raise ValueError("Select reference audio and enter a description with a valid weight.")
+    elif bool(prompt) == bool(refs):
         raise ValueError("Enter a description or select reference audio.")
-    vectors, exclude = [describe(prompt, gpu)] if prompt else [], set()
+    vectors, exclude = [], set()
     for path, start, end in refs:
         status("Analyzing " + Path(path).name, True)
         exclude.add(os.path.normcase(os.path.normpath(path)))
@@ -447,6 +450,14 @@ def ranking(db, sources, refs, limit, match_all, gpu, prompt=""):
                 references.pop(next(iter(references)))
             references[key] = model(gpu).encode(path, float(start), float(end))
         vectors.append(references[key])
+    if text_weight is not None:
+        # Blend each reference once. Without renormalizing, each dot product
+        # equals the weighted audio and text scores, even with max/min below.
+        weight = text_weight / 100
+        text = describe(prompt, gpu)
+        vectors = [(1 - weight) * vector + weight * text for vector in vectors]
+    elif prompt:
+        vectors.append(describe(prompt, gpu))
     query = np.stack(vectors).T
     status("Finding similar sounds…", True)
     db.execute("DROP TABLE IF EXISTS temp.scope")
@@ -524,7 +535,8 @@ def run(request):
     if (Path(sys.prefix) == venv and not (root/"ready").exists()) or not importlib.util.find_spec("laion_clap"):
         return "setup"
     prompt = next((line[1].strip() for line in lines[1:] if line[0] == "T" and len(line) == 2), "")
-    if mode == "text":
+    text_weight = next((int(line[1]) for line in lines if line[0] == "W" and len(line) == 2), None)
+    if mode == "text" or text_weight is not None:
         if not prompt:
             raise ValueError("Enter a sound description.")
         if not text_ready():
@@ -554,7 +566,7 @@ def run(request):
         suffix = f" · {skipped} skipped" if skipped else ""
         if op == "query":
             refs = [line[1:] for line in lines if line[0] == "R"]
-            best = ranking(db, active, refs, int(limit), mode == "all", gpu, prompt)
+            best = ranking(db, active, refs, int(limit), mode == "all", gpu, prompt, text_weight)
             write_results(db, best)
             return f"results\t{len(best)} matches" + suffix
         return "Index ready" + suffix

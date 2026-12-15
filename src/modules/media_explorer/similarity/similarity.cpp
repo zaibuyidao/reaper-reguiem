@@ -10,6 +10,7 @@
 #include "rows.hpp"
 #include "artwork_registry.hpp"
 #include <chrono>
+#include <cmath>
 #include <fstream>
 
 namespace media::similarity {
@@ -21,14 +22,27 @@ void* (*get)(const char*);
 void (*save)(const char*,const char*,const char*,bool);
 std::string python;
 preview_register_t preview{};
-double previewPosition(){
+double (*sliderToDb)(double){};
+double previewGain(){
+    // The native fader works even before the Explorer has loaded a file.
+    // Read it on the UI thread, outside the audio callback's lock.
+    auto fader=GetDlgItem(pane.owner,1045);
+    if(!fader || !sliderToDb)return 0;
+    const double db=sliderToDb(double(SendMessage(fader,TBM_GETPOS,0,0)));
+    return db<=-150. ? 0. : std::pow(10.,db/20.);
+}
+double syncPreview(){
+    const double gain=previewGain();
 #ifdef _WIN32
     EnterCriticalSection(&preview.cs);
-    double position=preview.curpos;
-    LeaveCriticalSection(&preview.cs);
 #else
     pthread_mutex_lock(&preview.mutex);
-    double position=preview.curpos;
+#endif
+    preview.volume=gain;
+    const double position=preview.curpos;
+#ifdef _WIN32
+    LeaveCriticalSection(&preview.cs);
+#else
     pthread_mutex_unlock(&preview.mutex);
 #endif
     return position;
@@ -75,6 +89,7 @@ std::vector<fs::path> databases(){
     return files;
 }
 void cancel(){
+    pane.reweightAt={};
     pending.clear();
     discard=true;
     if(pane.worker.busy){
@@ -186,7 +201,8 @@ void install(bool textOnly=false){
     start(std::string("setup\t")+(pane.gpu?"1":"0")+"\t0\tany\n");
 }
 void index(const std::string& op,const std::string& scope){
-    const bool byText=(op=="query" || op=="indexed") && !pane.prompt.empty();
+    const bool query=op=="query" || op=="indexed";
+    const bool byText=query && !pane.combine && !pane.prompt.empty();
     std::string text=op+"\t"+(pane.gpu?"1":"0")+"\t"+std::to_string(pane.limit)+"\t"+(byText?"text":pane.matchAll?"all":"any")+"\n";
     std::vector<fs::path> files;
     if(scope=="*")files=databases();
@@ -209,8 +225,9 @@ void index(const std::string& op,const std::string& scope){
         std::replace(label.begin(),label.end(),'\t',' ');
         text+="D\t"+file.u8string()+"\t"+label+"\n";
     }
-    if(byText)text+="T\t"+pane.prompt+"\n";
-    else if(op=="query" || op=="indexed"){
+    if(query && !pane.prompt.empty())text+="T\t"+pane.prompt+"\n";
+    if(query && !byText){
+        if(pane.combine)text+="W\t"+std::to_string(pane.textWeight)+"\n";
         for(auto& ref:pane.refs)if(ref.selected)
             text+="R\t"+silence::utf8(ref.file)+"\t"+std::to_string(ref.start)+"\t"+std::to_string(ref.end)+"\n";
     }
@@ -219,7 +236,11 @@ void index(const std::string& op,const std::string& scope){
 }
 
 void Panel::search(){
-    if(prompt.empty() && !selected()){closeResults();return;}
+    reweightAt={};
+    if(combine ? prompt.empty() || !selected() : prompt.empty() && !selected()){
+        closeResults();
+        return;
+    }
     index(scope=="*"?"indexed":"query",scope);
 }
 void Panel::stopPlayback(){
@@ -233,7 +254,7 @@ void Panel::stopPlayback(){
     elapsed=duration=0;
     redraw();
 }
-void Panel::togglePlayback(int i){
+void Panel::togglePlayback(int i,std::optional<double> seek){
     if(i<0 || i>=int(refs.size()))return;
     auto stop=(int(*)(preview_register_t*))get("StopPreview");
     auto start=(int(*)(preview_register_t*))get("PlayPreview");
@@ -241,12 +262,14 @@ void Panel::togglePlayback(int i){
     if(!stop || !start || !create)return;
     auto& ref=refs[i];
     if(i==playing && !paused){
-        elapsed=std::clamp(previewPosition()-ref.start,0.,duration);
+        if(!seek)elapsed=std::clamp(syncPreview()-ref.start,0.,duration);
         stop(&preview);
         paused=true;
-        if(elapsed>=duration)stopPlayback();
-        else redrawTransport();
-        return;
+        if(!seek){
+            if(elapsed>=duration)stopPlayback();
+            else redrawTransport();
+            return;
+        }
     }
     if(i!=playing){
         stopPlayback();
@@ -258,13 +281,15 @@ void Panel::togglePlayback(int i){
         playing=i;
         paused=true;
     }
+    if(seek)elapsed=*seek*duration;
     preview.curpos=ref.start+elapsed;
-    preview.volume=1;
+    preview.volume=previewGain();
     if(duration<=elapsed || !start(&preview)){stopPlayback();return;}
     paused=false;
     redrawTransport();
 }
 void closeResults(){
+    pane.reweightAt={};
     if(!setupRunning && (request.find("query")==0 || request.find("indexed")==0 || request.find("confirmed")==0))cancel();
     else pending.clear();
     results::close();
@@ -273,6 +298,7 @@ void closeResults(){
 }
 void init(reaper_plugin_info_t* info,const char* path,requiem::RowResolver& resolver){
     get=info->GetFunc;
+    sliderToDb=reinterpret_cast<decltype(sliderToDb)>(get("SLIDER2DB"));
     rows=&resolver;
     theme=(decltype(theme))get("GetThemeColor");
     resource=fs::u8path(path).make_preferred();
@@ -296,18 +322,23 @@ void init(reaper_plugin_info_t* info,const char* path,requiem::RowResolver& reso
 }
 void update(HWND explorer){
     pane.owner=explorer;
-    if(results::switching())return;
     if(pane.playing>=0 && !pane.paused){
-        const double elapsed=previewPosition()-pane.refs[pane.playing].start;
+        const double elapsed=syncPreview()-pane.refs[pane.playing].start;
         if(elapsed>=pane.duration)pane.stopPlayback();
         else if(elapsed>=pane.elapsed+.02){
             pane.elapsed=elapsed;
             pane.redrawTransport();
         }
     }
+    if(results::switching())return;
     if(Clock::now()<nextPoll)return;
     nextPoll=Clock::now()+std::chrono::milliseconds(100);
     results::update();
+    // Keep slider feedback immediate, but avoid a database scan per pixel.
+    if(!pane.worker.busy && pane.reweightAt!=Clock::time_point{} && Clock::now()>=pane.reweightAt){
+        pane.reweightAt={};
+        if(pane.combine && results::active())pane.search();
+    }
     pane.tick();
     pythonCheck.poll();
     if(!pane.worker.busy)return;

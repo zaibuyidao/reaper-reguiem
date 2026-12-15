@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.31
+
+- Silence blocks now follow preview zoom and scrolling even with the waveform scrollbars hidden. **Minimum silence to skip** defaults to 100 ms. Saved choices are preserved.
+- In **Similarity**, select **Combine audio and text** to search with both reference audio and an English description. The balance starts at 70% audio and 30% text. Adjust the slider to update the ranking without rebuilding the index.
+- **Similarity** players follow Media Explorer’s volume. Click a waveform to play from that point. A vertical cursor tracks playback. The filename, time and close button have translucent backgrounds. The playback icons adjust their contrast to the waveform.
+- The **Text search** field uses the native text cursor and focus styling.
+
 ## 0.0.30
 
 - In **Text search**, pressing Space now inserts a space without starting playback. The lower-left button is now **Audio search**.

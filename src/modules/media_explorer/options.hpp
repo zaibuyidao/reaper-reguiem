@@ -16,14 +16,14 @@ constexpr unsigned firstGapId=toggleFromStartId+1;
 constexpr unsigned sizesId=0xe75a;
 static_assert(firstGapId+std::size(minima)<sizesId);
 inline unsigned savedGapIndex(const char* value) {
-    if(!value) return 0;
-    const std::string saved(value);
+    const std::string saved(value?value:"");
+    if(saved=="0") return 0; // Explicit "Any detected silence".
     for(unsigned i=0;i<std::size(minima);++i)
         if(std::to_string(minima[i].ms)==saved) return i+1;
     // The retired 1 to 5 second presets map to the closest available duration.
     if(saved=="1000" || saved=="2000" || saved=="3000" || saved=="4000" || saved=="5000")
         return std::size(minima);
-    return 0;
+    return 1; // 100 ms for new profiles and unrecognized settings.
 }
 constexpr unsigned toggleArtworkId=sizesId+1;
 constexpr unsigned sortArtworkId=sizesId+2;

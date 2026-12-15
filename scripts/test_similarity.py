@@ -161,6 +161,52 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), original)
         self.assertEqual(self.db.execute("SELECT path,vector FROM audio ORDER BY path").fetchall(), vectors)
 
+    def test_combined_search_scores_and_selection(self):
+        self.index(self.source, ["a", "b", "both", "冒険 1"])
+        self.model.calls.clear()
+        refs = [(str(self.root/n), "0", "0") for n in ("a", "b")]
+        text = np.eye(1, 512, 1, dtype=np.float32)[0]
+        rank = self.api["ranking"]
+        with patch.dict(rank.__globals__, describe=lambda *_: text):
+            def scores(weight, count=1, match_all=False):
+                rows = rank(self.db, [self.source], refs[:count], 100, match_all, False, "bell", weight)
+                return {pathlib.Path(path).name: score for score, _, path in rows}
+            blend = scores(30)
+            self.assertNotIn("a", blend)
+            self.assertAlmostEqual(blend["both"], 2**-.5, places=6)
+            self.assertAlmostEqual(blend["b"], .3, places=6)
+            self.assertEqual(next(iter(scores(0))), "冒険 1")
+            self.assertEqual(next(iter(scores(100))), "b")
+            self.assertNotIn("a", scores(100))
+            for match_all in (False, True):
+                mixed = scores(30, 2, match_all)
+                self.assertEqual(set(mixed), {"both", "冒険 1"})
+                audio = (1 if match_all else 3) / 10**.5
+                self.assertAlmostEqual(mixed["冒険 1"], .7*audio + .3/10**.5, places=6)
+            for invalid in (-1, 101):
+                with self.assertRaises(ValueError):
+                    scores(invalid)
+            with self.assertRaises(ValueError):
+                scores(30, 0)
+        self.assertEqual(self.model.calls, [])
+
+    def test_combined_query_reuses_indexes_and_requires_text(self):
+        self.index(self.source, ["a", "b"])
+        self.index(self.other, ["both", "a"])
+        request = (f"indexed\t0\t1\tany\nD\t{self.source}\nD\t{self.other}\n"
+                   f"R\t{self.root/'a'}\t0\t0\nT\tmetal bells\nW\t30\n")
+        run = self.api["run"]
+        text = np.eye(1, 512, 1, dtype=np.float32)[0]
+        with patch("importlib.util.find_spec", return_value=True), \
+                patch.dict(run.__globals__, text_ready=lambda: True, describe=lambda *_: text):
+            self.assertEqual(run(request), "results\t1 matches")
+            self.assertIn(str(self.root/"both"), (self.job/"result").read_text(encoding="utf-8"))
+            self.assertEqual(run(request.replace("W\t30", "W\t90")), "results\t1 matches")
+            self.assertIn(f'"{self.root/"b"}"', (self.job/"result").read_text(encoding="utf-8"))
+            self.assertIn("90.0%", (self.job/"scores").read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ValueError, "description"):
+                run(request.replace("metal bells", " "))
+
     def test_text_upgrade_only_on_request(self):
         self.index(self.source, ["a", "b"])
         runtime = self.api["runtime"]
@@ -170,6 +216,8 @@ class Tests(unittest.TestCase):
         base = f"query\t0\t10\t"
         with patch("importlib.util.find_spec", return_value=True):
             self.assertEqual(self.api["run"](base+f"text\nD\t{self.source}\nT\tA bell\n"), "setup_text")
+            mixed = base+f"any\nD\t{self.source}\nR\t{self.root/'a'}\t0\t0\nT\tA bell\nW\t30\n"
+            self.assertEqual(self.api["run"](mixed), "setup_text")
             self.assertEqual(self.api["run"](base+f"any\nD\t{self.source}\nR\t{self.root/'a'}\t0\t0\n"),
                              "results\t1 matches")
         self.assertIsNone(self.api["run"].__globals__["text_encoder"])

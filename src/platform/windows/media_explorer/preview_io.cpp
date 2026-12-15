@@ -74,18 +74,7 @@ bool readRange(PreviewLayout& layout) {
     if(!fields) return false;
     NativeRange range{};
     memcpy(&range,fields,sizeof(range));
-    if(!(range.begin>=0 && range.begin<range.end && range.end<=1)) return false;
-    // Validate against the native bar, including its minimum thumb and
-    // right-edge clamp. The thumb is only a check, never a zoom accumulator.
-    const auto& s=layout.scroll;
-    const int extent=layout.client.right;
-    if(s.nMin!=0 || s.nMax!=extent) return false;
-    const int first=int(range.begin*extent);
-    const int page=std::max(20,int(range.end*extent)-first);
-    if(int(s.nPage)!=page || s.nPos!=std::min(first,extent-page)) return false;
-    layout.origin=range.begin;
-    layout.width=range.end-range.begin;
-    return true;
+    return layout.setRange(range.begin,range.end);
 }
 
 // The lower preview takes focus and changes the pointer on a mouse press.
@@ -181,15 +170,14 @@ bool previewLayout(HWND explorer,HWND wave,PreviewLayout& layout) {
     auto& scroll=layout.scroll;
     if(!(wave && GetParent(wave)==explorer && GetDlgItem(explorer,1046)==wave &&
         hasClass(wave,L"MEpeaks") && GetClientRect(wave,&rect) && rect.right>=3 && rect.bottom>=3 &&
-        rect.right<=32767 && rect.bottom<=32767 && readScroll(wave,SB_HORZ,&scroll) &&
-        scroll.nPage && scroll.nPage<=INT_MAX && scroll.nMax>scroll.nMin &&
-        scroll.nPos>=scroll.nMin && scroll.nPos<=scroll.nMax)) return false;
-    if(!readRange(layout)) {
-        // Unknown Explorer builds can still expose a standard scroll range.
-        const double extent=double(scroll.nMax)-scroll.nMin;
-        layout.origin=(double(scroll.nPos)-scroll.nMin)/extent;
-        layout.width=scroll.nPage/extent;
-    }
+        rect.right<=32767 && rect.bottom<=32767)) return false;
+    if(readRange(layout)) return true;
+    // Unknown Explorer builds can still expose a standard scroll range.
+    if(!readScroll(wave,SB_HORZ,&scroll) || !scroll.nPage || scroll.nPage>INT_MAX ||
+       scroll.nMax<=scroll.nMin || scroll.nPos<scroll.nMin || scroll.nPos>scroll.nMax) return false;
+    const double extent=double(scroll.nMax)-scroll.nMin;
+    layout.origin=(double(scroll.nPos)-scroll.nMin)/extent;
+    layout.width=scroll.nPage/extent;
     return true;
 }
 bool forwardingClick(HWND wave) { return syntheticPreview==wave; }

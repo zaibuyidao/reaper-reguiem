@@ -15,6 +15,7 @@ struct PreviewLayout {
     RECT client{};
     SCROLLINFO scroll{sizeof(SCROLLINFO),SIF_ALL};
     double origin{},width{};
+    bool setRange(double begin,double end);
 };
 bool previewLayout(HWND explorer,HWND wave,PreviewLayout& layout);
 std::wstring previewSource(HWND explorer,bool& reversed,double* begin=nullptr,double* end=nullptr,

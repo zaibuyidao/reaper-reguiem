@@ -9,6 +9,7 @@
 #include "artwork.hpp"
 #include "preview_io.hpp"
 #include "silence.hpp"
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 
@@ -38,7 +39,7 @@ void Panel::add(std::vector<Reference> inputs){
 }
 void Panel::select(int i,bool ctrl,bool shift){
     if(i<0 || i>=int(refs.size()))return;
-    clearPrompt();
+    if(!combine)clearPrompt();
     if(shift){
         for(int j=0;j<int(refs.size());++j)refs[j].selected=j>=std::min(anchor,i) && j<=std::max(anchor,i);
     }else{
@@ -120,15 +121,48 @@ void fill(HDC dc,RECT r,int color){
     FillRect(dc,&r,brush);
     DeleteObject(brush);
 }
-void label(HDC dc,RECT r,const std::string& text,int ink,int align=DT_LEFT){
-    if(r.right<=r.left)return;
-    SetTextColor(dc,ink);
-    int flags=align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
+void captionTint(HDC dc,RECT r,int paper,int ink){
+    const int color=mix(paper,ink,7);
+    constexpr unsigned char opacity=166; // 65% tint, 35% waveform
 #ifdef _WIN32
-    DrawTextW(dc,audition::decode(text.c_str()).c_str(),-1,&r,flags);
+    auto src=CreateCompatibleDC(dc);
+    if(!src)return;
+    auto pixel=CreateCompatibleBitmap(dc,1,1);
+    if(pixel){
+        auto old=SelectObject(src,pixel);
+        SetPixelV(src,0,0,color);
+        AlphaBlend(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,src,0,0,1,1,
+                   {AC_SRC_OVER,0,opacity,0});
+        SelectObject(src,old);
+        DeleteObject(pixel);
+    }
+    DeleteDC(src);
 #else
-    DrawText(dc,text.c_str(),-1,&r,flags);
+    auto brush=CreateSolidBrushAlpha(color,opacity/255.f);
+    FillRect(dc,&r,brush);
+    DeleteObject(brush);
 #endif
+}
+void label(HDC dc,RECT r,const std::string& text,int ink,int align=DT_LEFT,std::optional<int> paper={}){
+    if(text.empty() || r.right<=r.left)return;
+    SetTextColor(dc,ink);
+#ifdef _WIN32
+    auto wide=audition::decode(text.c_str());
+    auto draw=[&](RECT& box,int flags){DrawTextW(dc,wide.c_str(),-1,&box,flags);};
+#else
+    auto draw=[&](RECT& box,int flags){DrawText(dc,text.c_str(),-1,&box,flags);};
+#endif
+    constexpr int flags=DT_SINGLELINE|DT_NOPREFIX;
+    if(paper){
+        // Pad only the actual caption, leaving the rest of the waveform visible.
+        RECT size{};
+        draw(size,flags|DT_CALCRECT);
+        int width=std::min(int(r.right-r.left),int(size.right-size.left));
+        int pad=std::max(0,int(r.bottom-r.top-size.bottom+size.top-2)/2);
+        int left=align==DT_RIGHT?r.right-width:r.left;
+        captionTint(dc,{left-3,r.top+pad,left+width+3,r.bottom-pad},*paper,ink);
+    }
+    draw(r,flags|align|DT_VCENTER|DT_END_ELLIPSIS);
 }
 // Cache just the visible strips. Separate selections in the same file
 // have the same peak revision but different time bounds.
@@ -137,10 +171,10 @@ struct Strip {
     double start{},end{};
     requiem::WaveformMask mask;
     covers::Image image;
-    int paper{},text{},bar{};
-    void draw(HDC dc,RECT r,const requiem::Waveform& wave,double a,double b,int bg,int ink){
+    int paper{},text{};
+    const requiem::WaveformMask* draw(HDC dc,RECT r,const requiem::Waveform& wave,double a,double b,int bg,int ink){
         int w=r.right-r.left,h=r.bottom-r.top;
-        if(w<1 || h<5 || b<=a || wave.seconds<=0 || wave.bins.empty())return;
+        if(w<1 || h<5 || b<=a || wave.seconds<=0 || wave.bins.empty())return nullptr;
         if(mask.width!=w || mask.height!=h || revision!=wave.revision || start!=a || end!=b){
             revision=wave.revision;start=a;end=b;
             image.pixels.clear();
@@ -155,27 +189,26 @@ struct Strip {
                 mask=requiem::WaveformMask::render(clip,w,h);
             }
         }
-        if(mask.alpha.empty())return;
-        if(image.pixels.empty() || paper!=bg || text!=ink || bar!=pane.bar){
-            paper=bg;text=ink;bar=pane.bar;
+        if(mask.alpha.empty())return nullptr;
+        if(image.pixels.empty() || paper!=bg || text!=ink){
+            paper=bg;text=ink;
             image.w=w;image.h=h;
 #ifdef _WIN32
             image.opaque=true;
 #endif
             image.pixels.resize(mask.alpha.size());
-            // Keep the full peak envelope behind the title and transport.
-            // Reduce contrast near the edges so the foreground stays legible.
-            for(int y=0;y<h;++y){
-                int edge=std::min(y,h-1-y);
-                int opacity=20+28*std::clamp(2*edge-bar,0,bar)/bar;
-                for(int x=0;x<w;++x){
-                    size_t i=size_t(y)*w+x;
-                    auto color=mix(bg,ink,mask.alpha[i]*opacity/255);
-                    image.pixels[i]=0xff000000u|(GetRValue(color)<<16)|(GetGValue(color)<<8)|GetBValue(color);
-                }
+            // Use GetPeaksBitmap coverage at full contrast, just like the file list.
+            std::array<uint32_t,256> palette;
+            for(unsigned alpha=0;alpha<palette.size();++alpha){
+                auto blend=[alpha](unsigned x,unsigned y){return (x*(255-alpha)+y*alpha+127)/255;};
+                palette[alpha]=0xff000000u|(blend(GetRValue(bg),GetRValue(ink))<<16)|
+                           (blend(GetGValue(bg),GetGValue(ink))<<8)|blend(GetBValue(bg),GetBValue(ink));
             }
+            std::transform(mask.alpha.begin(),mask.alpha.end(),image.pixels.begin(),
+                           [&](uint8_t alpha){return palette[alpha];});
         }
         covers::paint(dc,image,r);
+        return &mask;
     }
 };
 std::vector<Strip> strips;
@@ -194,13 +227,32 @@ struct CardButtons {
     bool hit(int x,int y,int cx,int cy) const{
         return x>=cx-side/2 && x<cx-side/2+side && y>=cy-side/2 && y<cy-side/2+side;
     }
-    void drawClose(HDC dc,int ink) const{
-        int d=radius;
-        auto stroke=CreatePen(0,1,ink);
-        auto old=SelectObject(dc,stroke);
-        MoveToEx(dc,close-d,upper-d,nullptr);LineTo(dc,close+d,upper+d);
-        MoveToEx(dc,close+d-1,upper-d,nullptr);LineTo(dc,close-d-1,upper+d);
-        SelectObject(dc,old);DeleteObject(stroke);
+    void drawClose(HDC dc,int paper,int ink) const{
+        constexpr int d=side/2-1;
+        captionTint(dc,{close-d,upper-d,close+d,upper+d},paper,ink);
+        // GDI and SWELL disagree on whether a line includes its last pixel.
+        const int left=close-radius,top=upper-radius;
+        auto brush=CreateSolidBrush(ink);
+        for(int row=0;row<iconSize;++row){
+            for(int x:{left+row,left+iconSize-1-row}){
+                RECT pixel{x,top+row,x+1,top+row+1};
+                FillRect(dc,&pixel,brush);
+            }
+        }
+        DeleteObject(brush);
+    }
+    // Sample the cached waveform only, so the moving cursor cannot change an icon's color.
+    int transportInk(int cx,const RECT& bounds,const requiem::WaveformMask* mask,int paper,int ink,bool enabled) const{
+        int coverage=0;
+        if(mask){
+            const int x=cx-bounds.left,y=lower-bounds.top;
+            for(int row=std::max(0,y-radius);row<std::min(mask->height,y+radius);++row)
+                for(int col=std::max(0,x-radius);col<std::min(mask->width,x+radius);++col)
+                    coverage+=mask->alpha[row*mask->width+col];
+        }
+        const bool dense=coverage>255*iconSize*iconSize/2;
+        const int contrast=enabled?85:40;
+        return mix(paper,ink,dense?100-contrast:contrast);
     }
     void drawTransport(HDC dc,bool playing,int ink,int stopInk) const{
         int r=radius,top=lower-r,bottom=lower+r;
@@ -217,20 +269,15 @@ struct CardButtons {
         fill(dc,{stop-r,top,stop+r,bottom},stopInk);
     }
 };
-void transport(HDC dc,const Metrics& m,const CardButtons& buttons,int i,int bottom,double length,int bg,int ink){
+void timeLabel(HDC dc,const Metrics& m,const CardButtons& buttons,int i,int bottom,double length,int bg,int ink){
     bool active=i==pane.playing;
     int b=m.b,top=bottom-b;
-    buttons.drawTransport(dc,active && !pane.paused,ink,active?ink:mix(bg,ink,40));
     std::string time=length>0?clockText(length):"";
     if(active){
         time=clockText(pane.elapsed);
         if(m.w>=9*b)time+=" / "+clockText(pane.duration);
-        int width=m.w-7;
-        fill(dc,{3,bottom-2,m.w-4,bottom},mix(bg,ink,24));
-        int x=3+int(width*std::clamp(pane.elapsed/pane.duration,0.,1.));
-        fill(dc,{3,bottom-2,x,bottom},ink);
     }else if(pane.refs[i].end>pane.refs[i].start && m.w>=9*b)time="Selection · "+time;
-    label(dc,{buttons.stop+b/2,top,m.w-8,bottom-2},time,active?ink:mix(bg,ink,78),DT_RIGHT);
+    label(dc,{buttons.stop+b/2,top,m.w-8,bottom-2},time,ink,DT_RIGHT,bg);
 }
 void paint(HWND h,HDC dc,const RECT& dirty){
     Metrics m(h);
@@ -244,7 +291,6 @@ void paint(HWND h,HDC dc,const RECT& dirty){
     if(text!=CLR_NONE)ink=text;
     auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
     auto old=SelectObject(dc,font?HFONT(font):GetStockObject(DEFAULT_GUI_FONT));
-    SetBkMode(dc,TRANSPARENT);
 #elif defined(__linux__)
     // On macOS keep the matching SWELL window and text colors. REAPER's
     // main text color can stay dark even in a dark Cocoa window.
@@ -255,28 +301,50 @@ void paint(HWND h,HDC dc,const RECT& dirty){
         accent=mix(bg,ink,60);
     }
 #endif
+    SetBkMode(dc,TRANSPARENT);
     int soft=mix(bg,ink,72),highlight=mix(bg,accent,35);
     fill(dc,dirty,bg);
+    if(pane.combine){
+        int y=m.sliderTop(),side=m.weightLabelWidth();
+        bool compact=side<3*b;
+        label(dc,{5,y,side+2,y+b},(compact?"":"Audio ")+std::to_string(100-pane.textWeight)+"%",ink);
+        label(dc,{w-side-2,y,w-5,y+b},(compact?"":"Text ")+std::to_string(pane.textWeight)+"%",ink,DT_RIGHT);
+    }
     if(pane.refs.empty())
         label(dc,{4,m.top,w-4,m.bottom},w<155?"Drop audio here":"Drop reference audio here",ink,DT_CENTER);
     strips.resize(std::min(m.count,int(pane.refs.size())));
     for(int i=pane.first;i<int(pane.refs.size()) && i<pane.first+m.count;++i){
-        int y=m.top+(i-pane.first)*m.pitch,bottom=y+m.pitch-3;
+        const auto bounds=m.strip(i-pane.first);
+        int y=bounds.top,bottom=bounds.bottom;
         if(m.pitch<2*b+3 || bottom>m.bottom)break;
         if(dirty.bottom<=y || dirty.top>=bottom)continue;
         auto& ref=pane.refs[i];
         int card=ref.selected?highlight:mix(bg,ink,5);
-        fill(dc,{3,y,w-4,bottom},card);
+        fill(dc,bounds,card);
         auto wave=pane.peaks.find(ref.file);
         double end=ref.end>ref.start?ref.end:wave?wave->seconds:0.;
         if(wave)end=std::min(end,wave->seconds);
-        if(wave)strips[i-pane.first].draw(dc,{3,y,w-4,bottom},*wave,ref.start,end,card,ink);
+        const auto* mask=wave?strips[i-pane.first].draw(dc,bounds,*wave,ref.start,end,card,ink):nullptr;
+
+        // Keep the cursor above the waveform and beneath the captions and icons.
+        const bool active=i==pane.playing;
+        const int width=bounds.right-bounds.left;
+        if(active && pane.duration>0 && width>0){
+            const int x=bounds.left+std::clamp(int(width*pane.elapsed/pane.duration),0,width-1);
+            // Media Explorer uses its grid/markers color for the 1 px play cursor.
+            const int cursor=theme?theme("explorer_grid",0):-1;
+            fill(dc,{x,y,x+1,bottom},cursor<0?ink:cursor);
+        }
+
         CardButtons buttons(m,y);
         if(dirty.top<bottom-b){
-            label(dc,{8,y,w-b-4,y+b},silence::utf8(ref.label()),ink);
-            buttons.drawClose(dc,ink);
+            label(dc,{8,y,w-b-4,y+b},silence::utf8(ref.label()),ink,DT_LEFT,card);
+            buttons.drawClose(dc,card,ink);
         }
-        transport(dc,m,buttons,i,bottom,end-ref.start,card,ink);
+        buttons.drawTransport(dc,active && !pane.paused,
+                              buttons.transportInk(buttons.play,bounds,mask,card,ink,true),
+                              buttons.transportInk(buttons.stop,bounds,mask,card,ink,active));
+        timeLabel(dc,m,buttons,i,bottom,end-ref.start,card,ink);
     }
     int total=int(pane.refs.size());
     if(total>m.count){
@@ -295,9 +363,13 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
     if(msg==WM_COMMAND){controlCommand(w);return 0;}
+    if(msg==WM_HSCROLL){weightChanged();return 0;}
     if(msg==WM_RBUTTONUP || msg==WM_CONTEXTMENU)return 0;
 #ifdef _WIN32
-    if(msg==WM_CTLCOLORLISTBOX || msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT)
+    if(msg==WM_CTLCOLOREDIT)
+        return SendMessage(pane.owner,msg,w,l);
+    // REAPER's horizontal fader asks its parent for the dialog background.
+    if(msg==WM_CTLCOLORDLG || msg==WM_CTLCOLORLISTBOX || msg==WM_CTLCOLORSTATIC)
         return SendMessage(GetParent(h),WM_CTLCOLOREDIT,w,l);
 #endif
     if(msg==WM_ERASEBKGND)return 1;
@@ -332,35 +404,51 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
             pane.first=std::clamp((y-m.top)*n/std::max(1,m.bottom-m.top)-m.count/2,0,std::max(0,n-m.count));
             pane.redraw();
         }
-        return 0;
+        if(msg==WM_MOUSEMOVE || GetCapture()==h)return 0;
     }
     if(msg==WM_MOUSEWHEEL){
         pane.first+=short(HIWORD(w))>0?-1:1;
         pane.redraw();return 0;
     }
     if(msg==WM_SETCURSOR){
+        if(reinterpret_cast<HWND>(w)!=h)return 0; // Let native children choose their cursors.
         SetCursor(LoadCursor(nullptr,IDC_ARROW));
         return 1;
     }
-    if(msg==WM_LBUTTONUP){
+    if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP){
         if(GetCapture()==h){ReleaseCapture();return 0;}
+        // Releasing a seek over a button or filename must not trigger a second action.
+        const bool wasSeeking=pane.wavePressed;
+        pane.wavePressed=false;
+        if(msg==WM_LBUTTONUP && wasSeeking)return 0;
         Metrics m(h);
         int x=short(LOWORD(l)),y=short(HIWORD(l));
-        if(y>=m.top && y<m.bottom && x>=3 && x<m.w-4 && m.pitch>=2*m.b+3){
-            int i=pane.first+(y-m.top)/m.pitch;
-            int offset=(y-m.top)%m.pitch;
-            if(i<int(pane.refs.size()) && i<pane.first+m.count && offset<m.pitch-3){
-                CardButtons buttons(m,y-offset);
-                if(buttons.hit(x,y,buttons.close,buttons.upper))pane.remove(i);
-                else if(buttons.hit(x,y,buttons.play,buttons.lower))pane.togglePlayback(i);
-                else if(buttons.hit(x,y,buttons.stop,buttons.lower)){
-                    if(i==pane.playing)pane.stopPlayback();
-                }else{
+        if(y>=m.top && y<m.bottom && m.pitch>=2*m.b+3){
+            const int slot=(y-m.top)/m.pitch;
+            const int i=pane.first+slot;
+            const auto bounds=m.strip(slot);
+            const POINT point{x,y};
+            if(i<int(pane.refs.size()) && slot<m.count && PtInRect(&bounds,point)){
+                CardButtons buttons(m,bounds.top);
+                const bool close=buttons.hit(x,y,buttons.close,buttons.upper);
+                const bool play=buttons.hit(x,y,buttons.play,buttons.lower);
+                const bool stop=buttons.hit(x,y,buttons.stop,buttons.lower);
 #ifdef _WIN32
-                    pane.select(i,(w&MK_CONTROL)!=0,(w&MK_SHIFT)!=0);
+                const bool ctrl=(w&MK_CONTROL)!=0,shift=(w&MK_SHIFT)!=0;
 #else
-                    pane.select(i,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
+                const bool ctrl=(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,shift=(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
 #endif
+                const bool titleRow=y<bounds.top+m.b;
+                if(msg==WM_LBUTTONDOWN){
+                    pane.wavePressed=!close && !play && !stop && !titleRow && !ctrl && !shift;
+                    if(pane.wavePressed)
+                        pane.togglePlayback(i,double(x-bounds.left)/(bounds.right-bounds.left));
+                }else if(close)pane.remove(i);
+                else if(play)pane.togglePlayback(i);
+                else if(stop){
+                    if(i==pane.playing)pane.stopPlayback();
+                }else if(titleRow || ctrl || shift){
+                    pane.select(i,ctrl,shift);
                 }
             }
         }
@@ -376,7 +464,7 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 Metrics::Metrics(HWND window){
     RECT r{};GetClientRect(window,&r);
     w=r.right;h=r.bottom;b=pane.bar;
-    top=3*b+13;footer=h-b-6;
+    top=(pane.combine?sliderTop()+b:3*b+12+b)+4;footer=h-b-6;
     bottom=footer-((w<240 && h>=8*b+18)?b:0);
     int available=bottom-top;
     count=std::max(1,available/(2*b+std::max(10,b/2)));
@@ -388,8 +476,7 @@ void Panel::redrawTransport(){
     if(!window)return;
     Metrics m(window);
     if(playing<first || playing>=first+m.count)return;
-    int bottom=m.top+(playing-first+1)*m.pitch-3;
-    RECT strip{3,bottom-m.b,m.w-4,bottom};
+    RECT strip=m.strip(playing-first);
     InvalidateRect(window,&strip,FALSE);
 }
 void Panel::tick(){
