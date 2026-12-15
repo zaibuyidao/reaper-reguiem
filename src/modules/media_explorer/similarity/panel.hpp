@@ -16,7 +16,7 @@ struct Panel {
     HWND owner{},window{};
     std::vector<Reference> refs;
     int anchor{},first{},limit=100,bar=22,playing=-1;
-    std::string scope,message;
+    std::string scope,message,prompt;
     bool paused{};
     double elapsed{},duration{};
     bool matchAll{},gpu{};
@@ -50,6 +50,7 @@ Scopes databaseChoices();
 void createControls();
 void syncControls();
 void chooseDatabase();
+void clearPrompt();
 void controlCommand(WPARAM w);
 std::vector<std::string> choose(bool python);
 void addFiles();

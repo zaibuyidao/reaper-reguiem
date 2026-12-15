@@ -22,6 +22,12 @@ digest = "8053c9775516af2f4902e1e8281e356cc1bf7a85e8b761908170767b77c3f037"
 os.environ.update(OMP_NUM_THREADS="2", MKL_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2",
                   NUMBA_CACHE_DIR=str(root / "cache"), HF_HUB_OFFLINE="1")
 encoder = None
+text_encoder = None
+tokenizer_source = "https://huggingface.co/FacebookAI/roberta-base/resolve/e2da8e2f811d1448a5b465c236feacd80ffbac7b/"
+tokenizer_files = {
+    "vocab.json": "9e7f63c2d15d666b52e21d250d2e513b87c9b713cfa6987a82ed89e5e6e50655",
+    "merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+}
 references = {}
 last_status = 0
 
@@ -50,12 +56,12 @@ def status(text, force=False):
         last_status = time.monotonic()
 
 
-def verified(path):
+def verified(path, expected=digest):
     h = hashlib.sha256()
     with path.open("rb") as f:
         while chunk := f.read(4 << 20):
             h.update(chunk)
-    return h.hexdigest() == digest
+    return h.hexdigest() == expected
 
 
 def install_step(args):
@@ -82,20 +88,49 @@ def python_version():
     return version
 
 
-def setup(gpu):
+def text_ready():
+    return (importlib.util.find_spec("transformers") is not None and
+            all((root/name).is_file() for name in tokenizer_files))
+
+
+def install_text(pip):
+    import urllib.request
+    status("Installing text search…", True)
+    install_step(pip + ["transformers==4.57.6"])
+    for name, expected in tokenizer_files.items():
+        target = root/name
+        if target.is_file() and verified(target, expected):
+            continue
+        status("Downloading " + name, True)
+        tmp = job/"tokenizer.part"
+        with urllib.request.urlopen(tokenizer_source + name, timeout=60) as response:
+            tmp.write_bytes(response.read(2 << 20))
+        if not verified(tmp, expected):
+            raise RuntimeError("Tokenizer checksum mismatch. Retry setup.")
+        tmp.replace(target)
+    status("Checking text search…", True)
+    install_step([str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check_text"])
+
+
+def setup(gpu, text_only=False):
     status("Preparing private Python environment…", True)
+    pip = [str(runtime), "-I", "-m", "pip", "--isolated", "install", "--disable-pip-version-check"]
+    if text_only:
+        if not runtime.is_file() or not (root/"ready").is_file():
+            raise RuntimeError("Run Install or repair CLAP first.")
+        install_text(pip)
+        return
     previous = (root/"ready").read_text() if (root/"ready").exists() else ""
     (root/"ready").unlink(missing_ok=True)
     if not runtime.exists():
         install_step([sys.executable, "-I", "-m", "venv", str(venv)])
-    pip = [str(runtime), "-I", "-m", "pip", "--isolated", "install", "--disable-pip-version-check"]
     status("Installing PyTorch…", True)
     channel = [] if sys.platform == "darwin" else ["--index-url", "https://download.pytorch.org/whl/" + ("cu128" if gpu else "cpu")]
     reinstall = ["--force-reinstall"] if previous and gpu != (previous == "GPU") else []
     install_step(pip + channel + ["--upgrade"] + reinstall + ["torch", "torchvision"])
     status("Installing CLAP and audio decoders…", True)
     install_step(pip + ["numpy>=1.25,<2", "torchlibrosa", "soundfile>=0.12", "soxr", "h5py", "tqdm", "av"])
-    # Only import the audio branch. The text training stack is not needed.
+    # Use the inference dependencies only.
     install_step(pip + ["--no-deps", "laion-clap==1.1.7"])
     weights = root / checkpoint
     if not weights.exists() or not verified(weights):
@@ -111,15 +146,85 @@ def setup(gpu):
     status("Checking audio model…", True)
     (root/"audio-v1.pt").unlink(missing_ok=True)
     install_step([str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check", str(int(gpu))])
+    install_text(pip)
     publish("ready", (job/"device").read_text(encoding="utf-8"))
     (job/"ready").replace(root/"ready")
+
+
+def load_branch(torch, branch):
+    # Both encoders live in the same verified CLAP checkpoint. Extract each
+    # independently so audio-only sessions never load the language model.
+    weights = root/(branch + "-v1.pt")
+    if weights.exists():
+        return torch.load(weights, map_location="cpu", weights_only=True, mmap=True)
+    source = root / checkpoint
+    if not source.exists():
+        source = Path(importlib.util.find_spec("laion_clap").origin).parent / checkpoint
+    if not source.exists() or not verified(source):
+        raise RuntimeError("Missing or invalid CLAP weights. Run setup.")
+    original = torch.load(source, map_location="cpu", weights_only=False, mmap=True)["state_dict"]
+    prefixes = (branch + "_branch.", branch + "_projection.")
+    state = {k.removeprefix("module."): v for k, v in original.items()
+             if k.removeprefix("module.").startswith(prefixes)}
+    tmp = job/(branch + ".part")
+    torch.save(state, tmp)
+    tmp.replace(weights)
+    return state
+
+
+def device_for(torch, gpu):
+    torch.set_num_threads(max(1, min(4, (os.cpu_count() or 2)//2)))
+    if gpu:
+        if torch.cuda.is_available():
+            return "cuda"
+        if torch.backends.mps.is_available():
+            return "mps"
+        status("GPU unavailable · using CPU", True)
+    return "cpu"
+
+
+class TextEncoder:
+    """LAION-CLAP's RoBERTa pooler and projection, with local weights only."""
+    def __init__(self, gpu):
+        import torch
+        from transformers import RobertaConfig, RobertaModel, RobertaTokenizer
+        self.torch = torch
+        self.device = device_for(torch, gpu)
+        self.tokenizer = RobertaTokenizer(vocab_file=str(root/"vocab.json"), merges_file=str(root/"merges.txt"))
+        cfg = RobertaConfig(vocab_size=50265, max_position_embeddings=514, type_vocab_size=1, layer_norm_eps=1e-5)
+        self.model = torch.nn.Module()
+        self.model.text_branch = RobertaModel(cfg)
+        self.model.text_projection = torch.nn.Sequential(torch.nn.Linear(768, 512), torch.nn.ReLU(), torch.nn.Linear(512, 512))
+        state = load_branch(torch, "text")
+        # Modern transformers derives this buffer from the input length.
+        state.pop("text_branch.embeddings.position_ids", None)
+        self.model.load_state_dict(state)
+        self.model.to(self.device).eval()
+
+    def encode(self, prompt):
+        tokens = self.tokenizer(prompt, padding="max_length", truncation=True, max_length=77, return_tensors="pt")
+        with self.torch.inference_mode():
+            features = self.model.text_branch(**tokens.to(self.device)).pooler_output
+            vector = self.torch.nn.functional.normalize(self.model.text_projection(features), dim=-1)
+            if not self.torch.isfinite(vector).all():
+                raise RuntimeError("Invalid text embedding")
+            return vector[0].cpu().numpy()
+
+
+def describe(prompt, gpu):
+    global text_encoder
+    if text_encoder is None:
+        status("Loading text model…", True)
+        text_encoder = TextEncoder(gpu)
+    status("Analyzing description…", True)
+    return text_encoder.encode(prompt)
 
 
 class Encoder:
     def __init__(self, gpu):
         import torch
         import numpy as np
-        torch.set_num_threads(max(1, min(4, (os.cpu_count() or 2)//2)))
+        self.device = device_for(torch, gpu)
         base = Path(importlib.util.find_spec("laion_clap").origin).parent
         # Import HTSAT directly to avoid loading tokenizers or text weights.
         module = types.ModuleType("_requiem_clap")
@@ -127,32 +232,10 @@ class Encoder:
         sys.modules[module.__name__] = module
         from _requiem_clap.htsat import create_htsat_model
         cfg = json.loads((base/"clap_module/model_configs/HTSAT-tiny.json").read_text())["audio_cfg"]
-        self.device = "cpu"
-        if gpu:
-            if torch.cuda.is_available():
-                self.device = "cuda"
-            elif torch.backends.mps.is_available():
-                self.device = "mps"
-            else:
-                status("GPU unavailable · using CPU", True)
         self.model = torch.nn.Module()
         self.model.audio_branch = create_htsat_model(types.SimpleNamespace(**cfg))
         self.model.audio_projection = torch.nn.Sequential(torch.nn.Linear(768, 512), torch.nn.ReLU(), torch.nn.Linear(512, 512))
-        weights = root / "audio-v1.pt"
-        if not weights.exists():
-            source = root / checkpoint
-            if not source.exists():
-                source = base / checkpoint
-            if not source.exists() or not verified(source):
-                raise RuntimeError("Missing or invalid CLAP weights. Run setup.")
-            original = torch.load(source, map_location="cpu", weights_only=False)["state_dict"]
-            state = {k.removeprefix("module."): v for k, v in original.items()
-                     if k.removeprefix("module.").startswith(("audio_branch.", "audio_projection."))}
-            self.model.load_state_dict(state)
-            torch.save(state, job/"audio.part")
-            (job/"audio.part").replace(weights)
-        else:
-            self.model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
+        self.model.load_state_dict(load_branch(torch, "audio"))
         self.model.to(self.device).eval()
         self.torch, self.np = torch, np
         print("Device:", self.device, flush=True)
@@ -344,10 +427,12 @@ def save(db, changes):
     changes.clear()
 
 
-def ranking(db, sources, refs, limit, match_all, gpu):
+def ranking(db, sources, refs, limit, match_all, gpu, prompt=""):
     import heapq
     import numpy as np
-    vectors, exclude = [], set()
+    if bool(prompt) == bool(refs):
+        raise ValueError("Enter a description or select reference audio.")
+    vectors, exclude = [describe(prompt, gpu)] if prompt else [], set()
     for path, start, end in refs:
         status("Analyzing " + Path(path).name, True)
         exclude.add(os.path.normcase(os.path.normpath(path)))
@@ -427,14 +512,23 @@ def run(request):
     version = python_version()
     if request == "version":
         return "version\t"+version
-    lines = [line.split("\t") for line in request.splitlines()]
+    lines = [line.split("\t") for line in request.rstrip("\n").split("\n")]
     op, gpu, limit, mode = lines[0]
     gpu = gpu == "1"
+    if op == "setup_text":
+        setup(gpu, text_only=True)
+        return "Text search ready"
     if op == "setup":
         setup(gpu)
         return "CLAP ready · "+(root/"ready").read_text(encoding="utf-8")
     if (Path(sys.prefix) == venv and not (root/"ready").exists()) or not importlib.util.find_spec("laion_clap"):
         return "setup"
+    prompt = next((line[1].strip() for line in lines[1:] if line[0] == "T" and len(line) == 2), "")
+    if mode == "text":
+        if not prompt:
+            raise ValueError("Enter a sound description.")
+        if not text_ready():
+            return "setup_text" if runtime.is_file() and (root/"ready").is_file() else "setup"
     db = open_index()
     try:
         titles = {Path(line[1]): line[2] if len(line)>2 else "" for line in lines[1:] if line[0] == "D"}
@@ -460,7 +554,7 @@ def run(request):
         suffix = f" · {skipped} skipped" if skipped else ""
         if op == "query":
             refs = [line[1:] for line in lines if line[0] == "R"]
-            best = ranking(db, active, refs, int(limit), mode == "all", gpu)
+            best = ranking(db, active, refs, int(limit), mode == "all", gpu, prompt)
             write_results(db, best)
             return f"results\t{len(best)} matches" + suffix
         return "Index ready" + suffix
@@ -486,13 +580,16 @@ def serve():
             traceback.print_exc()
             result = "error\t"+str(exc).split("\n")[0][:220]
         publish("done", result)
-        if text == "version" or text.startswith("setup\t") or result == "setup":
+        if text == "version" or text.startswith(("setup\t", "setup_text\t")) or result in ("setup", "setup_text"):
             break
         until = time.monotonic()+180
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "check":
+    if len(sys.argv) > 1 and sys.argv[1] == "check_text":
+        (root/"text-v1.pt").unlink(missing_ok=True)
+        describe("A bell ringing", False)
+    elif len(sys.argv) > 1 and sys.argv[1] == "check":
         enc = model(sys.argv[2] == "1")
         enc.embed([enc.np.zeros(480000, dtype=enc.np.float32)])
         publish("device", "CPU" if enc.device == "cpu" else "GPU")
@@ -509,7 +606,7 @@ if __name__ == "__main__":
                         break
                     time.sleep(.05)
                 if job.name.startswith("session-") and not (job/"request").exists():
-                    for item in ("model.part", "audio.part", "device", "result", "scores", "cancel", "progress",
+                    for item in ("model.part", "audio.part", "text.part", "tokenizer.part", "device", "result", "scores", "cancel", "progress",
                                  "stop", "done", "worker.py"):
                         with contextlib.suppress(OSError):
                             (job/item).unlink(missing_ok=True)

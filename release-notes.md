@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.29
+
+- Added **Text search** to **Similarity**. Describe a sound in English and press Enter or click the button to search without a reference clip.
+- Text search reuses existing audio indexes. If CLAP is already installed, follow the first-use prompt to add the text components. Searches run offline.
+
 ## 0.0.28
 
 - Drop reference audio onto **Similarity** to find similar sounds in the current database, a specific database, or all indexed databases. Browse and preview ranked matches in the native file list.

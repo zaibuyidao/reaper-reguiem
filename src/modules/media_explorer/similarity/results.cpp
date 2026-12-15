@@ -200,7 +200,8 @@ void display(){
     scoreColumn.hidden=false;
     scoreColumn.position=0;
     std::wstring caption=L"Similarity: ";
-    if(pane.selected()==1){
+    if(!pane.prompt.empty())caption=L"Text search: "+audition::decode(pane.prompt.c_str());
+    else if(pane.selected()==1){
         for(auto& ref:pane.refs)if(ref.selected)caption+=ref.label();
     }else caption+=std::to_wstring(pane.selected())+(pane.matchAll?L" · all":L" · any");
     search_tags::setResultTag({std::move(caption),closeResults});

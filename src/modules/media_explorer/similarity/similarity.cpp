@@ -145,8 +145,9 @@ void start(std::string text){
         pending=std::move(text);
         return;
     }
-    bool setup=text.find("setup\t")==0;
-    auto exe=setup?setupPython():configured();
+    bool textSetup=text.find("setup_text\t")==0;
+    bool setup=textSetup || text.find("setup\t")==0;
+    auto exe=setup && !textSetup?setupPython():configured();
     if(exe.empty()){
         pending.clear();
         pane.message="Choose Python in Setup";
@@ -160,13 +161,23 @@ void start(std::string text){
         launchLocation=rows->location();
         setupRunning=setup;
         discard=false;
-        pane.message=setup?"Preparing CLAP…":"Checking index…";
+        pane.message=textSetup?"Preparing text search…":setup?"Preparing CLAP…":"Checking index…";
     }else{pending.clear();pane.message=pane.worker.error;}
     pane.redraw();
 }
-void install(){
+void install(bool textOnly=false){
     if(pane.worker.busy)return;
-    if(ask(std::string(pythonRequirement)+"\n\nInstall or repair CLAP in Requiem’s private Python environment?\n\nThis downloads packages and a 1.86 GB model. Allow several GB of free space. Your audio stays on this computer.\n\n"+pane.worker.root.u8string(),MB_YESNO)!=IDYES){
+    if(textOnly){
+        if(ask("Enable English text search?\n\nThis installs text components in Requiem’s private environment and uses about 500 MB for local model data. Your existing audio index will be reused. Searches run offline.",MB_YESNO)==IDYES)
+            start("setup_text\t0\t0\tany\n");
+        else{
+            pending.clear();
+            pane.message="Text search setup required";
+            pane.redraw();
+        }
+        return;
+    }
+    if(ask(std::string(pythonRequirement)+"\n\nInstall or repair CLAP in Requiem’s private Python environment?\n\nThis downloads audio and text components and a 1.86 GB model. Allow several GB of free space. Your audio stays on this computer.\n\n"+pane.worker.root.u8string(),MB_YESNO)!=IDYES){
         pending.clear();
         pane.message="CLAP setup required";
         return;
@@ -175,7 +186,8 @@ void install(){
     start(std::string("setup\t")+(pane.gpu?"1":"0")+"\t0\tany\n");
 }
 void index(const std::string& op,const std::string& scope){
-    std::string text=op+"\t"+(pane.gpu?"1":"0")+"\t"+std::to_string(pane.limit)+"\t"+(pane.matchAll?"all":"any")+"\n";
+    const bool byText=(op=="query" || op=="indexed") && !pane.prompt.empty();
+    std::string text=op+"\t"+(pane.gpu?"1":"0")+"\t"+std::to_string(pane.limit)+"\t"+(byText?"text":pane.matchAll?"all":"any")+"\n";
     std::vector<fs::path> files;
     if(scope=="*")files=databases();
     else{
@@ -197,7 +209,8 @@ void index(const std::string& op,const std::string& scope){
         std::replace(label.begin(),label.end(),'\t',' ');
         text+="D\t"+file.u8string()+"\t"+label+"\n";
     }
-    if(op=="query" || op=="indexed"){
+    if(byText)text+="T\t"+pane.prompt+"\n";
+    else if(op=="query" || op=="indexed"){
         for(auto& ref:pane.refs)if(ref.selected)
             text+="R\t"+silence::utf8(ref.file)+"\t"+std::to_string(ref.start)+"\t"+std::to_string(ref.end)+"\n";
     }
@@ -206,7 +219,7 @@ void index(const std::string& op,const std::string& scope){
 }
 
 void Panel::search(){
-    if(!selected()){closeResults();return;}
+    if(prompt.empty() && !selected()){closeResults();return;}
     index(scope=="*"?"indexed":"query",scope);
 }
 void Panel::stopPlayback(){
@@ -307,11 +320,11 @@ void update(HWND explorer){
     setupRunning=false;
     auto tab=result.find('\t');
     pane.message=result.substr(tab+1);
-    if(!discard && result=="setup"){
+    if(!discard && (result=="setup" || result=="setup_text")){
         pane.worker.stop();
         if(rows->location()!=launchLocation){pane.message.clear();pane.redraw();return;}
         pending=request;
-        install();
+        install(result=="setup_text");
     }else if(!discard && result=="confirm"){
         pane.message="Index required";
         if(rows->location()==launchLocation && ask("Build a local similarity index for this database?\n\nThe first scan may take a long time. You can continue browsing, cancel and resume later.",MB_YESNO)==IDYES)

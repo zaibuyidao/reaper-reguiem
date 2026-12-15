@@ -101,6 +101,48 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.rank([first], ["a"]), [])
         self.assertEqual(self.rank([second], ["a"])[0][2], str(self.root/"b"))
 
+    def test_text_search_uses_stored_audio_vectors(self):
+        self.index(self.source, ["a", "both"])
+        self.index(self.other, ["both", "b"])
+        original = self.source.read_bytes()
+        vectors = self.db.execute("SELECT path,vector FROM audio ORDER BY path").fetchall()
+        text = "Metal bells ringing"
+        request = f"query\t0\t1\ttext\nD\t{self.source}\nT\t{text}\n"
+        self.model.calls.clear()
+        self.model.encode = lambda *args: self.fail("re-encoded existing audio")
+        class TextModel:
+            def encode(self, phrase):
+                if phrase != text:
+                    raise AssertionError(phrase)
+                return np.eye(1, 512, 1, dtype=np.float32)[0]
+        state = self.api["run"].__globals__
+        with patch("importlib.util.find_spec", return_value=True), \
+                patch.dict(state, text_ready=lambda: True, text_encoder=TextModel()):
+            self.assertEqual(self.api["run"](request), "results\t1 matches")
+            result = self.job/"result"
+            self.assertIn(str(self.root/"both"), result.read_text(encoding="utf-8"))
+            all_dbs = request.replace("query", "indexed") + f"D\t{self.other}\n"
+            self.assertEqual(self.api["run"](all_dbs), "results\t1 matches")
+            self.assertIn(f'"{self.root/"b"}"', result.read_text(encoding="utf-8"))
+            self.assertIn("100.0%\t12", (self.job/"scores").read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ValueError, "description"):
+                self.api["run"](request.replace(text, "  "))
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(self.db.execute("SELECT path,vector FROM audio ORDER BY path").fetchall(), vectors)
+
+    def test_text_upgrade_only_on_request(self):
+        self.index(self.source, ["a", "b"])
+        runtime = self.api["runtime"]
+        runtime.parent.mkdir(parents=True)
+        runtime.touch()
+        (self.root/"ready").write_text("CPU")
+        base = f"query\t0\t10\t"
+        with patch("importlib.util.find_spec", return_value=True):
+            self.assertEqual(self.api["run"](base+f"text\nD\t{self.source}\nT\tA bell\n"), "setup_text")
+            self.assertEqual(self.api["run"](base+f"any\nD\t{self.source}\nR\t{self.root/'a'}\t0\t0\n"),
+                             "results\t1 matches")
+        self.assertIsNone(self.api["run"].__globals__["text_encoder"])
+
     def test_cancel_preserves_membership(self):
         self.index(self.source, ["a", "b"])
         cancel = self.job/"cancel"

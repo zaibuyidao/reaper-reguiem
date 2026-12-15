@@ -38,6 +38,7 @@ void Panel::add(std::vector<Reference> inputs){
 }
 void Panel::select(int i,bool ctrl,bool shift){
     if(i<0 || i>=int(refs.size()))return;
+    clearPrompt();
     if(shift){
         for(int j=0;j<int(refs.size());++j)refs[j].selected=j>=std::min(anchor,i) && j<=std::max(anchor,i);
     }else{
@@ -52,7 +53,7 @@ void Panel::remove(int i){
     if(i<0 || i==playing)stopPlayback();
     else if(i<playing)--playing;
     bool changed=i<0 || refs[i].selected;
-    if(i<0)refs.clear();
+    if(i<0){clearPrompt();refs.clear();}
     else refs.erase(refs.begin()+i);
     anchor=std::max(0,std::min(int(refs.size())-1,i));
     if(changed && !refs.empty() && !selected())refs[anchor].selected=true;
@@ -373,8 +374,8 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 Metrics::Metrics(HWND window){
     RECT r{};GetClientRect(window,&r);
     w=r.right;h=r.bottom;b=pane.bar;
-    top=2*b+10;footer=h-b-6;
-    bottom=footer-((w<240 && h>=7*b+15)?b:0);
+    top=3*b+13;footer=h-b-6;
+    bottom=footer-((w<240 && h>=8*b+18)?b:0);
     int available=bottom-top;
     count=std::max(1,available/(2*b+std::max(10,b/2)));
     pitch=std::max(1,std::min(3*b+b/2,available/count));

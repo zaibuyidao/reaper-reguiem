@@ -30,7 +30,8 @@ std::future<ucs::Catalog> pending;
 std::future<ucs::DownloadResult> downloading;
 ucs::Catalog catalog;
 struct Sidebar {
-    HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{};
+    HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{},input{};
+    void (*submit)(){};
     bool open{},similar{},arranging{},ready{},populated{},updating{},filtered{};
     int bottom{},inset{},height{},width{},bar{};
     std::string query;
@@ -42,32 +43,33 @@ struct Sidebar {
 } side;
 
 #ifdef _WIN32
-// Media Explorer consumes VK_BACK before extension accelerators run. Translate
-// just this edit's key in its UI thread, leaving deletion to the native EDIT.
+// Handle the focused sidebar field before Media Explorer consumes its keys.
 HHOOK editHook{};
 LRESULT CALLBACK editMessage(int code,WPARAM flag,LPARAM data){
     if(code==HC_ACTION && flag==PM_REMOVE){
         auto msg=reinterpret_cast<MSG*>(data);
-        if(msg->hwnd==side.edit && msg->message==WM_KEYDOWN && msg->wParam==VK_BACK &&
-           GetFocus()==side.edit){
-            SendMessageW(side.edit,WM_CHAR,VK_BACK,msg->lParam);
-            msg->message=WM_NULL;
+        if(side.input && msg->hwnd==side.input && msg->message==WM_KEYDOWN && GetFocus()==side.input){
+            if(msg->wParam==VK_BACK){
+                SendMessageW(side.input,WM_CHAR,VK_BACK,msg->lParam);
+                msg->message=WM_NULL;
+            }else if(msg->wParam==VK_RETURN && side.submit){
+                msg->message=WM_NULL;
+                if(!(msg->lParam&(1<<30)))side.submit();
+            }
         }
     }
     return CallNextHookEx(editHook,code,flag,data);
 }
-void watchEdit(bool focus){
-    if(focus && !editHook)editHook=SetWindowsHookExW(WH_GETMESSAGE,editMessage,nullptr,GetCurrentThreadId());
-    if(!focus && editHook){
-        UnhookWindowsHookEx(editHook);
-        editHook=nullptr;
-    }
-}
 #else
 reaper_plugin_info_t* host{};
 int editKey(MSG* msg,accelerator_register_t*){
-    if(!side.open || !side.edit || msg->wParam!=VK_BACK ||
-       (msg->message!=WM_KEYDOWN && msg->message!=WM_KEYUP) || GetFocus()!=side.edit)return 0;
+    auto edit=side.open?side.edit:side.input;
+    if(!edit || GetFocus()!=edit || (msg->message!=WM_KEYDOWN && msg->message!=WM_KEYUP))return 0;
+    if(side.similar && msg->wParam==VK_RETURN && side.submit){
+        if(msg->message==WM_KEYDOWN)side.submit();
+        return 1;
+    }
+    if(msg->wParam!=VK_BACK)return 0;
 #ifdef __APPLE__
     return -10;
 #else
@@ -269,7 +271,7 @@ void command(WPARAM w){
             break;
         case editId:
 #ifdef _WIN32
-            if(HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS)watchEdit(HIWORD(w)==EN_SETFOCUS);
+            if(HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS)watchSearchEdit(HIWORD(w)==EN_SETFOCUS?side.edit:nullptr);
 #endif
             if(HIWORD(w)==EN_CHANGE && side.open && query()!=side.query)populate();
             break;
@@ -610,6 +612,17 @@ void relayout(){
     side.arranging=false;
 }
 
+void watchSearchEdit(HWND edit,void (*submit)()){
+    side.input=edit;
+    side.submit=submit;
+#ifdef _WIN32
+    if(edit && !editHook)editHook=SetWindowsHookExW(WH_GETMESSAGE,editMessage,nullptr,GetCurrentThreadId());
+    if(!edit && editHook){
+        UnhookWindowsHookEx(editHook);
+        editHook=nullptr;
+    }
+#endif
+}
 void showSimilarity(){
     if(!side.tabs)return;
     TabCtrl_SetCurSel(side.tabs,2);
@@ -652,7 +665,7 @@ void detach(){
     if(side.arranging || !side.owner)return;
     side.arranging=true;
 #ifdef _WIN32
-    watchEdit(false);
+    watchSearchEdit(nullptr);
 #endif
     similarity::detach();
     sizes::setUcsTree(nullptr);
