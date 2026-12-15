@@ -64,7 +64,8 @@ def verified(path, expected=digest):
     return h.hexdigest() == expected
 
 
-def install_step(args):
+def install_step(stage, args):
+    status(stage + "…", True)
     with (root/"similarity.log").open("a", encoding="utf-8") as log:
         with subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT) as child:
             try:
@@ -76,7 +77,7 @@ def install_step(args):
                 child.terminate()
                 raise
             if child.returncode:
-                raise RuntimeError("Setup failed. Check the log and run Install or repair CLAP.")
+                raise RuntimeError(f"{stage} failed (exit code {child.returncode}). Run Install or repair CLAP.")
 
 
 def python_version():
@@ -95,8 +96,7 @@ def text_ready():
 
 def install_text(pip):
     import urllib.request
-    status("Installing text search…", True)
-    install_step(pip + ["transformers==4.57.6"])
+    install_step("Installing text search", pip + ["transformers==4.57.6"])
     for name, expected in tokenizer_files.items():
         target = root/name
         if target.is_file() and verified(target, expected):
@@ -108,8 +108,7 @@ def install_text(pip):
         if not verified(tmp, expected):
             raise RuntimeError("Tokenizer checksum mismatch. Retry setup.")
         tmp.replace(target)
-    status("Checking text search…", True)
-    install_step([str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check_text"])
+    install_step("Checking text search", [str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check_text"])
 
 
 def setup(gpu, text_only=False):
@@ -123,15 +122,17 @@ def setup(gpu, text_only=False):
     previous = (root/"ready").read_text() if (root/"ready").exists() else ""
     (root/"ready").unlink(missing_ok=True)
     if not runtime.exists():
-        install_step([sys.executable, "-I", "-m", "venv", str(venv)])
-    status("Installing PyTorch…", True)
+        install_step("Creating private Python environment", [sys.executable, "-I", "-m", "venv", str(venv)])
+    # Older pip rejects typing_extensions wheels on the PyTorch index and
+    # falls back to a source build whose dependencies are missing there.
+    install_step("Checking private pip", pip + ["--only-binary=:all:", "pip>=24.2"])
     channel = [] if sys.platform == "darwin" else ["--index-url", "https://download.pytorch.org/whl/" + ("cu128" if gpu else "cpu")]
     reinstall = ["--force-reinstall"] if previous and gpu != (previous == "GPU") else []
-    install_step(pip + channel + ["--upgrade"] + reinstall + ["torch", "torchvision"])
-    status("Installing CLAP and audio decoders…", True)
-    install_step(pip + ["numpy>=1.25,<2", "torchlibrosa", "soundfile>=0.12", "soxr", "h5py", "tqdm", "av"])
+    install_step("Installing PyTorch", pip + channel + ["--upgrade", "--only-binary=typing-extensions"]
+                 + reinstall + ["torch", "torchvision"])
+    install_step("Installing CLAP and audio decoders", pip + ["numpy>=1.25,<2", "torchlibrosa", "soundfile>=0.12", "soxr", "h5py", "tqdm", "av"])
     # Use the inference dependencies only.
-    install_step(pip + ["--no-deps", "laion-clap==1.1.7"])
+    install_step("Installing CLAP", pip + ["--no-deps", "laion-clap==1.1.7"])
     weights = root / checkpoint
     if not weights.exists() or not verified(weights):
         import urllib.request
@@ -143,9 +144,8 @@ def setup(gpu, text_only=False):
         if not verified(tmp):
             raise RuntimeError("Model checksum mismatch. Retry setup.")
         tmp.replace(weights)
-    status("Checking audio model…", True)
     (root/"audio-v1.pt").unlink(missing_ok=True)
-    install_step([str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check", str(int(gpu))])
+    install_step("Checking audio model", [str(runtime), "-I", "-B", str(Path(__file__).resolve()), "check", str(int(gpu))])
     install_text(pip)
     publish("ready", (job/"device").read_text(encoding="utf-8"))
     (job/"ready").replace(root/"ready")

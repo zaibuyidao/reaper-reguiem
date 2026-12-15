@@ -3,6 +3,7 @@
 #include "process.hpp"
 #include "results.hpp"
 #include "peaks.hpp"
+#include <algorithm>
 #include <vector>
 
 namespace media::similarity {
@@ -43,6 +44,7 @@ inline constexpr unsigned settings=0xe7c3,updateCurrent=settings+1,updateAll=set
 struct Metrics {
     int w,h,b,top,bottom,footer,pitch,count,divider;
     explicit Metrics(HWND window);
+    int audioSearchRight() const {return std::min(4*b+3,divider-3);}
     bool retry() const {return !pane.worker.busy && !results::active() && pane.selected()>0;}
 };
 using Scopes=std::vector<std::pair<std::string,std::string>>;

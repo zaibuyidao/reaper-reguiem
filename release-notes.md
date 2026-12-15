@@ -1,5 +1,11 @@
 # Requiem release notes
 
+## 0.0.30
+
+- In **Text search**, pressing Space now inserts a space without starting playback. The lower-left button is now **Audio search**.
+- Improved the contrast of reference waveforms and labels in **Similarity** on macOS.
+- Fixed CLAP setup failures when older versions of pip tried to build a PyTorch dependency from source. If setup failed earlier, run **Setup → Install or repair CLAP...** again.
+
 ## 0.0.29
 
 - Added **Text search** to **Similarity**. Describe a sound in English and press Enter or click the button to search without a reference clip.

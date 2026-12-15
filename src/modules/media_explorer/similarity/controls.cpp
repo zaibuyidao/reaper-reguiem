@@ -142,7 +142,7 @@ void createControls(){
     c.scope=child(Scope);
     c.top=child(Top);
     c.match=child(Match);
-    c.search=child(Search,"Search");
+    c.search=child(Search,"Audio search");
     c.setup=child(Setup,"Setup");
     c.description=child(Description,pane.prompt.c_str());
     c.textSearch=child(TextSearch,"Text search");
@@ -216,7 +216,7 @@ void syncControls(){
     place(c.description,left,2*b+9,end);
     place(c.textSearch,m.divider,2*b+9,w-3);
     if(resized)populateScopes();
-    place(c.search,3,m.footer+3,retry?std::min(3*b+3,m.divider-3):0);
+    place(c.search,3,m.footer+3,retry?m.audioSearchRight():0);
     place(c.setup,m.divider,m.footer+3,w-3);
 }
 void chooseDatabase(){

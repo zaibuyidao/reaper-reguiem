@@ -59,6 +59,37 @@ class Tests(unittest.TestCase):
                     self.api["run"]("setup\t0\t0\tany")
         self.assertFalse((self.root/"python").exists())
 
+    def test_private_pip_before_pytorch_on_install_and_repair(self):
+        setup = self.api["setup"]
+        runtime = self.api["runtime"]
+        runtime.parent.mkdir(parents=True)
+
+        def record(stage, args):
+            steps.append(args)
+            if "torch" in args:
+                raise InterruptedError("stop after torch")
+
+        with patch.dict(setup.__globals__, install_step=record), patch("sys.platform", "win32"):
+            for repair in (False, True):
+                if repair:
+                    runtime.touch()  # Interrupted installation without a ready marker.
+                for gpu in (False, True):
+                    steps = []
+                    with self.subTest(repair=repair, gpu=gpu):
+                        with self.assertRaisesRegex(InterruptedError, "stop after torch"):
+                            setup(gpu)
+                        self.assertEqual(len(steps), 2 if repair else 3)
+                        if not repair:
+                            self.assertIn("venv", steps[0])
+                        bootstrap, torch = steps[-2:]
+                        for command in (bootstrap, torch):
+                            self.assertEqual(command[:5], [str(runtime), "-I", "-m", "pip", "--isolated"])
+                        self.assertIn("pip>=24.2", bootstrap)
+                        self.assertNotIn("--index-url", bootstrap)
+                        self.assertIn("--only-binary=typing-extensions", torch)
+                        channel = "cu128" if gpu else "cpu"
+                        self.assertIn("https://download.pytorch.org/whl/" + channel, torch)
+
     def test_multi_reference_and_metadata(self):
         self.index(self.source, ["a", "b", "both", "冒険 1"])
         self.index(self.other, ["both", "冒険 1"])

@@ -48,11 +48,15 @@ HHOOK editHook{};
 LRESULT CALLBACK editMessage(int code,WPARAM flag,LPARAM data){
     if(code==HC_ACTION && flag==PM_REMOVE){
         auto msg=reinterpret_cast<MSG*>(data);
-        if(side.input && msg->hwnd==side.input && msg->message==WM_KEYDOWN && GetFocus()==side.input){
-            if(msg->wParam==VK_BACK){
-                SendMessageW(side.input,WM_CHAR,VK_BACK,msg->lParam);
+        if(side.input && msg->hwnd==side.input && GetFocus()==side.input &&
+           (msg->message==WM_KEYDOWN || msg->message==WM_KEYUP)){
+            // Keep both halves of Space away from the transport shortcut.
+            bool space=side.submit && msg->wParam==VK_SPACE &&
+                       !(GetKeyState(VK_CONTROL)&0x8000) && !(GetKeyState(VK_MENU)&0x8000);
+            if(space || (msg->message==WM_KEYDOWN && msg->wParam==VK_BACK)){
+                if(msg->message==WM_KEYDOWN)SendMessageW(side.input,WM_CHAR,msg->wParam,msg->lParam);
                 msg->message=WM_NULL;
-            }else if(msg->wParam==VK_RETURN && side.submit){
+            }else if(msg->message==WM_KEYDOWN && msg->wParam==VK_RETURN && side.submit){
                 msg->message=WM_NULL;
                 if(!(msg->lParam&(1<<30)))side.submit();
             }
@@ -69,7 +73,9 @@ int editKey(MSG* msg,accelerator_register_t*){
         if(msg->message==WM_KEYDOWN)side.submit();
         return 1;
     }
-    if(msg->wParam!=VK_BACK)return 0;
+    bool space=side.similar && side.submit && msg->wParam==VK_SPACE &&
+               !(GetAsyncKeyState(VK_CONTROL)&0x8000) && !(GetAsyncKeyState(VK_MENU)&0x8000);
+    if(msg->wParam!=VK_BACK && !space)return 0;
 #ifdef __APPLE__
     return -10;
 #else
@@ -530,7 +536,9 @@ void displayChanged(bool languageChanged){
 void init(reaper_plugin_info_t* info,const char* resourcePath){
     ucs_menu::init(info);
 #ifndef _WIN32
-    if(info->Register("accelerator",&accelerator))host=info;
+    // Media Explorer consumes Space before ordinary accelerators on macOS.
+    // editKey passes through all keys outside the focused sidebar field.
+    if(info->Register("<accelerator",&accelerator) || info->Register("accelerator",&accelerator))host=info;
 #endif
     auto getIni=reinterpret_cast<const char*(*)()>(info->GetFunc("get_ini_file"));
     const char* ini=getIni?getIni():nullptr;

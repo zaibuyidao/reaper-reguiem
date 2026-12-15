@@ -1,5 +1,11 @@
 # Requiem 更新日志
 
+## 0.0.30
+
+- 在 **Text search** 输入框按空格键可正常输入空格，不再触发播放。左下角按钮改名为 **Audio search**。
+- 改善 macOS 上 **Similarity** 页签中参考音频波形和文字的对比度。
+- 修复旧版 pip 尝试从源码构建 PyTorch 依赖时导致 CLAP 安装失败的问题。此前安装失败的用户可重新运行 **Setup → Install or repair CLAP...**。
+
 ## 0.0.29
 
 - 在 **Similarity** 页签新增 **Text search**。用英文描述想要的声音，按 Enter 或点击按钮即可搜索，无需参考音频。

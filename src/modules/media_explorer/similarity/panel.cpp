@@ -245,7 +245,9 @@ void paint(HWND h,HDC dc,const RECT& dirty){
     auto font=SendMessage(GetDlgItem(pane.owner,1015),WM_GETFONT,0,0);
     auto old=SelectObject(dc,font?HFONT(font):GetStockObject(DEFAULT_GUI_FONT));
     SetBkMode(dc,TRANSPARENT);
-#else
+#elif defined(__linux__)
+    // On macOS keep the matching SWELL window and text colors. REAPER's
+    // main text color can stay dark even in a dark Cocoa window.
     if(theme){
         int paper=theme("col_main_bg",0),text=theme("col_main_text",0);
         if(paper>=0)bg=paper&0xffffff;
@@ -282,7 +284,7 @@ void paint(HWND h,HDC dc,const RECT& dirty){
         fill(dc,{w-3,m.top+span*pane.first/total,w,m.top+span*(pane.first+m.count)/total},soft);
     }
     if(m.bottom!=m.footer)label(dc,{4,m.bottom,w-4,m.footer},pane.message,soft);
-    else label(dc,{m.retry()?3*b+6:4,m.footer+3,m.divider-3,m.h-3},pane.message,soft);
+    else label(dc,{m.retry()?m.audioSearchRight()+3:4,m.footer+3,m.divider-3,m.h-3},pane.message,soft);
 #ifdef _WIN32
     if(old)SelectObject(dc,old);
 #endif
