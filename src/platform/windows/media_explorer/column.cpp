@@ -10,6 +10,7 @@
 #include "preview_panel.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
+#include "search_translation.hpp"
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -219,7 +220,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==rightSidebarId || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==rightSidebarId || translate::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -316,7 +317,7 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
-        similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
+        translate::append(menu) && similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -689,6 +690,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return result;
     }
     if(m==WM_DESTROY) sizes::detach();
+    if(m==WM_COMMAND && !l && translate::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && similarity::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && artwork_menu::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && ucs_menu::command(h,UINT(w))){

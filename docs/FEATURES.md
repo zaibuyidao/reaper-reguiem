@@ -99,6 +99,22 @@ Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the la
 
 ## File list
 
+### Translate search text on demand
+
+Open **Requiem → Search translation...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test connection** sends the word `rain` with the current settings. Select **OK** to save.
+
+For the main search box, enable REAPER’s option to update search only on Enter. Live search keeps its existing behavior. The shortcuts also work independently in the **Similarity** description field. English is recommended for the local CLAP model.
+
+| Key | Example search for the input `雨打车窗` |
+| --- | --- |
+| Enter | Search the original text `雨打车窗` |
+| Ctrl+Enter | Translate and search for `rain on car window` |
+| Ctrl+Shift+Enter | Append the translation and search for `雨打车窗 rain on car window` |
+
+Use Control on macOS. Pausing while typing never triggers translation. Editing the text or pressing plain Enter discards a pending translation. Errors leave your input intact. The main box translates the current keywords and preserves existing folder, UCS, metadata and locked filters.
+
+Translation uses system curl and requires internet access. Translation shortcuts send your query to the selected provider and may incur API charges. Audio stays on your computer. Windows saves keys in Credential Manager and macOS uses Keychain. Linux keeps entered keys for the current session. You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` or `ZHIPU_API_KEY` before starting REAPER. Saved keys take precedence.
+
 ### Search tags
 
 **Requiem → Enable search tags and lock** controls the tag row, path filter and search lock. It’s on by default, and Requiem remembers your choice. Turn it off to restore the native layout and clear the path and locked searches. An ordinary keyword search stays in place if the lock is open.

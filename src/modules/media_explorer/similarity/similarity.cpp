@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #endif
 #include "panel.hpp"
+#include "search_translation.hpp"
 #include "sidebar.hpp"
 #include "preview_io.hpp"
 #include "silence.hpp"
@@ -236,6 +237,7 @@ void index(const std::string& op,const std::string& scope){
 }
 
 void Panel::search(){
+    translate::cancel(translate::Field::similarity);
     reweightAt={};
     if(combine ? prompt.empty() || !selected() : prompt.empty() && !selected()){
         closeResults();
@@ -322,6 +324,7 @@ void init(reaper_plugin_info_t* info,const char* path,requiem::RowResolver& reso
 }
 void update(HWND explorer){
     pane.owner=explorer;
+    if constexpr(translate::available)checkTranslation();
     if(pane.playing>=0 && !pane.paused){
         const double elapsed=syncPreview()-pane.refs[pane.playing].start;
         if(elapsed>=pane.duration)pane.stopPlayback();
@@ -374,6 +377,7 @@ void update(HWND explorer){
     pane.redraw();
 }
 void detach(){
+    translate::cancel(translate::Field::similarity);
     pythonCheck.probe.stop();
     pane.window=nullptr;
     pane.stopPlayback();

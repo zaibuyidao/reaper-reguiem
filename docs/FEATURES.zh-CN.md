@@ -99,6 +99,22 @@ Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换
 
 ## 文件列表
 
+### 按需翻译搜索词
+
+打开 **Requiem → Search translation...**，选择 OpenAI（GPT）、Google（Gemini）、DeepSeek 或智谱（GLM）。填入对应的 API Key，可直接修改模型名称。**Target language** 提供 21 种语言，默认为英语，独立于 UCS 的显示语言。**Test connection** 会发送单词 `rain` 测试当前配置，点击 **OK** 保存。
+
+主搜索框需要先启用 REAPER 的按回车更新搜索选项。实时搜索模式下保持 REAPER 的原有行为。**Similarity** 描述框可独立使用快捷键，建议为本地 CLAP 选择英语。
+
+| 按键 | 输入「雨打车窗」时的搜索内容示例 |
+| --- | --- |
+| Enter | 直接搜索原文 `雨打车窗` |
+| Ctrl+Enter | 翻译并搜索 `rain on car window` |
+| Ctrl+Shift+Enter | 追加译文并搜索 `雨打车窗 rain on car window` |
+
+在 macOS 上使用 Control 键。输入停顿不会发起翻译。修改文字或按普通 Enter 会取消待回填的译文。翻译失败时保留输入。主搜索框只翻译当前关键词，保留已有的路径、UCS、元数据和锁定条件。
+
+翻译依赖系统 curl 和网络。组合键会将当前搜索文字发给所选服务商，可能产生 API 费用。音频留在本机。Windows 使用凭据管理器，macOS 使用钥匙串。Linux 输入的密钥仅在当前会话有效。也可在启动 REAPER 前设置对应的环境变量 `OPENAI_API_KEY`、`GEMINI_API_KEY`、`DEEPSEEK_API_KEY` 或 `ZHIPU_API_KEY`。已保存的密钥优先。
+
 ### 搜索标签
 
 **Requiem → Enable search tags and lock**（启用搜索标签和搜索锁）统一控制标签栏、路径过滤和搜索锁。该选项默认勾选，重启后保留设置。取消勾选会恢复原生布局，清除路径和锁定的搜索条件。未锁定时，普通关键词会保留。

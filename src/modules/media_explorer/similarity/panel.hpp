@@ -63,6 +63,7 @@ void createControls();
 void syncControls();
 void chooseDatabase();
 void clearPrompt();
+void checkTranslation();
 void controlCommand(WPARAM w);
 void weightChanged();
 std::vector<std::string> choose(bool python);

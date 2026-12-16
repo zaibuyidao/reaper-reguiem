@@ -1,0 +1,1 @@
+[Dropbox json11 v1.0.0](https://github.com/dropbox/json11/tree/v1.0.0) provides JSON encoding and decoding for the optional search translation client. The two source files and MIT license are unmodified.

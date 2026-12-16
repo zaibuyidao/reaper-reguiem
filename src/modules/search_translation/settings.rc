@@ -1,0 +1,22 @@
+#include <windows.h>
+
+304 DIALOGEX 0, 0, 300, 192
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Search translation"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "&Provider", -1, 10, 13, 78, 12
+    COMBOBOX 1300, 91, 10, 199, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Model", -1, 10, 36, 78, 12
+    EDITTEXT 1301, 91, 33, 199, 16, ES_AUTOHSCROLL
+    LTEXT "&API key", -1, 10, 59, 78, 12
+    EDITTEXT 1302, 91, 56, 199, 16, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&Target language", -1, 10, 82, 78, 12
+    COMBOBOX 1303, 91, 79, 199, 165, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Ctrl+Enter translates and searches. Ctrl+Shift+Enter appends.", -1, 10, 106, 280, 12
+    LTEXT "For the main search box, enable REAPER's Enter-only search.", -1, 10, 120, 280, 12
+    LTEXT "", 1304, 10, 137, 280, 23, SS_NOPREFIX
+    PUSHBUTTON "Test connection", 1305, 10, 165, 85, 17
+    DEFPUSHBUTTON "OK", IDOK, 174, 165, 55, 17
+    PUSHBUTTON "Cancel", IDCANCEL, 235, 165, 55, 17
+END

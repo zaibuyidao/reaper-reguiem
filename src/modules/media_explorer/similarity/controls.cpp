@@ -7,10 +7,12 @@
 #include "panel.hpp"
 #include "preview_io.hpp"
 #include "sidebar.hpp"
+#include "search_translation.hpp"
 #include "silence.hpp"
 
 namespace media::similarity {
 namespace {
+constexpr auto field=translate::Field::similarity;
 enum Control { Add=0x72e0, Clear, Scope, Top, Match, Search, Setup, Description, TextSearch, Combine, Balance };
 constexpr int limits[]={50,100,200,500};
 struct Controls {
@@ -49,23 +51,27 @@ HWND child(int id,const char* text=nullptr){
     return SWELL_MakeCombo(id,0,0,80,24,CBS_DROPDOWNLIST);
 #endif
 }
-void submitText(){
-    if(!pane.window)return;
+std::string description(){
     auto edit=controls.description;
 #ifdef _WIN32
     wchar_t text[1024]{};
     GetWindowTextW(edit,text,1024);
-    auto value=silence::utf8(text);
+    return silence::utf8(text);
 #else
     char text[4096]{};
     GetWindowText(edit,text,sizeof(text));
-    std::string value=text;
+    return text;
 #endif
+}
+void submitText(){
+    translate::cancel(field);
+    if(!pane.window)return;
+    auto value=description();
     // One line in the worker protocol. Never treat a pasted tab as a field.
     for(auto& c:value)if(c=='\t' || c=='\r' || c=='\n')c=' ';
     auto first=value.find_first_not_of(' ');
     if(first==value.npos){
-        SetFocus(edit);
+        SetFocus(controls.description);
         return;
     }
     if(pane.combine && !pane.selected()){
@@ -76,6 +82,12 @@ void submitText(){
     pane.prompt=value.substr(first,value.find_last_not_of(' ')-first+1);
     if(!pane.combine)for(auto& ref:pane.refs)ref.selected=false;
     pane.search();
+}
+void enterText(){
+    bool appendText{};
+    if(pane.window && translate::shortcut(appendText))
+        translate::start(field,pane.owner,controls.description,description(),appendText);
+    else submitText();
 }
 void appendChoice(HWND box,const std::string& text){
 #ifdef _WIN32
@@ -140,7 +152,23 @@ void refreshScopes(){
     populateScopes();
 }
 }
+void checkTranslation(){
+    auto value=translate::poll(field);
+    if(!pane.window || value.empty())return;
+    auto wide=audition::decode(value.c_str());
+    if(wide.empty() || wide.size()>1023 || value.size()>=4096){
+        translate::tooLong(field);
+        return;
+    }
+#ifdef _WIN32
+    SetWindowTextW(controls.description,wide.c_str());
+#else
+    SetWindowText(controls.description,value.c_str());
+#endif
+    submitText();
+}
 void clearPrompt(){
+    translate::cancel(field);
     pane.prompt.clear();
     if(!pane.window)return;
 #ifdef _WIN32
@@ -176,7 +204,7 @@ void createControls(){
     SendMessageW(c.description,EM_SETCUEBANNER,FALSE,LPARAM(L"Describe a sound in English"));
 #else
     SetWindowText(c.description,pane.prompt.c_str());
-    sidebar::watchSearchEdit(c.description,submitText);
+    sidebar::watchSearchEdit(c.description,enterText);
 #endif
     c.choices=databaseChoices();
     for(int i=0;i<4;++i){
@@ -285,6 +313,7 @@ void controlCommand(WPARAM w){
     int id=LOWORD(w),event=HIWORD(w);
     if(id==Balance){weightChanged();return;}
     if(id==Combine && !event){
+        translate::cancel(field);
         bool enabled=IsDlgButtonChecked(pane.window,Combine)==BST_CHECKED;
         if(pane.combine==enabled)return;
         pane.combine=enabled;
@@ -294,8 +323,9 @@ void controlCommand(WPARAM w){
         return;
     }
     if(id==Description){
+        if(event==EN_CHANGE)translate::cancel(field);
 #ifdef _WIN32
-        if(event==EN_SETFOCUS)sidebar::watchSearchEdit(c.description,submitText);
+        if(event==EN_SETFOCUS)sidebar::watchSearchEdit(c.description,enterText);
         else if(event==EN_KILLFOCUS)sidebar::watchSearchEdit(nullptr);
 #endif
         return;

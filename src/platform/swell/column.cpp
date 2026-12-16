@@ -2,6 +2,7 @@
 #include "preview_panel.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
+#include "search_translation.hpp"
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -212,6 +213,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
+    translate::append(h);
     similarity::append(h);
     artwork_menu::append(h);
     ucs_menu::append(h);
@@ -261,6 +263,7 @@ bool action(unsigned id) {
     }
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
+    else if(translate::command(explorer,id))return true;
     else if(similarity::command(explorer,id))return true;
     else if(artwork_menu::command(explorer,id))return true;
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}

@@ -1,5 +1,10 @@
 # Requiem 更新日志
 
+## 0.0.32
+
+- 新增 **Requiem → Search translation...**。可选 OpenAI、Google、DeepSeek 或智谱，目标语言默认为英语。
+- 主搜索框启用 REAPER 的按回车搜索后，按 **Ctrl+Enter** 翻译并搜索，按 **Ctrl+Shift+Enter** 将译文追加到原文后搜索。**Similarity** 描述框也支持这两组快捷键。普通 **Enter** 保持原有行为。
+
 ## 0.0.31
 
 - 修复隐藏预览滚动条后静音块不随波形缩放、滚动的问题。**Minimum silence to skip** 默认值改为 100 ms，保留已保存的选择。

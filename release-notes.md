@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.32
+
+- Choose OpenAI, Google, DeepSeek or Zhipu in **Requiem → Search translation...**. The target language defaults to English.
+- With REAPER’s Enter-only search enabled, press **Ctrl+Enter** to translate and search, or **Ctrl+Shift+Enter** to append the translation and search. Both shortcuts also work in the **Similarity** description field. Plain **Enter** keeps its existing behavior.
+
 ## 0.0.31
 
 - Silence blocks now follow preview zoom and scrolling even with the waveform scrollbars hidden. **Minimum silence to skip** defaults to 100 ms. Saved choices are preserved.

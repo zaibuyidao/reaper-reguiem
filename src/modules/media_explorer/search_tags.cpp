@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #endif
 #include "search_tags.hpp"
+#include "search_translation.hpp"
 #include "right_sidebar.hpp"
 #include "search_filter.hpp"
 #include "ucs_reader.hpp"
@@ -19,6 +20,7 @@ namespace media::search_tags {
 namespace {
 constexpr int searchId=1015,leadingPath=42052,enterOnly=42051,lockId=0x72c0,folderId=0x72c1;
 constexpr char settingKey[]="EnableSearchTags";
+constexpr auto mainField=translate::Field::main;
 bool featureEnabled=true;
 void (*saveSetting)(const char*,const char*,const char*,bool){};
 using Clock=std::chrono::steady_clock;
@@ -141,6 +143,7 @@ void submitQuery(const std::wstring& query,const std::wstring& visible){
 // Explicit tag actions must also work with "update only on Enter" enabled.
 void apply(Filter filter,bool force,bool fromDatabase=false){
     if(!box || applying)return;
+    if(translate::busy(mainField))translate::cancel(mainField);
     applying=true;
     bool different=active.path!=filter.path || active.search!=filter.search ||
         active.previous!=filter.previous || active.ucs.expression!=filter.ucs.expression ||
@@ -190,6 +193,7 @@ void removeTag(int index){
     apply(std::move(next),true);
 }
 void toggleLock(){
+    translate::cancel(mainField);
     locked=!locked;
     fresh=locked;
     selectAfterEnter=false;
@@ -579,6 +583,43 @@ LRESULT CALLBACK editProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     return DefSubclassProc(h,msg,w,l);
 }
 #endif
+Filter editedFilter(const std::wstring& query){
+    auto next=parse(query);
+    if(!featureEnabled)return next;
+    next.ucs=active.ucs;
+    next.metadata=active.metadata;
+    if(next.path.empty() && !active.path.empty()){
+        next.path=active.path;
+        // Backspacing into the quoted path must not turn a partial path
+        // into a new keyword. Only the path chip removes the scope.
+        if((L"\""+active.path+L"\"").compare(0,query.size(),query)==0)next.search.clear();
+    }
+    return locked?active.accumulate(std::move(next),fresh):next;
+}
+bool translateQuery(HWND input,bool appendText){
+    if(!option(enterOnly) || applying)return false;
+    commit=selectAfterEnter=false;
+    auto query=rows->search();
+    auto words=editedFilter(query).search;
+    if(parse(query).search.empty())words.clear();
+    translate::start(mainField,GetParent(input),input,silence::utf8(words),appendText);
+    return true;
+}
+void checkTranslation(HWND explorer,HWND input){
+    translate::watchMain(input,translateQuery);
+    if(translate::busy(mainField) && !option(enterOnly))translate::cancel(mainField);
+    auto translated=translate::poll(mainField);
+    if(translated.empty())return;
+    auto next=editedFilter(rows->search());
+    next.search=audition::decode(translated.c_str());
+    if(next.search.empty() || silence::utf8(next.query()).size()>=512){
+        translate::tooLong(mainField);
+        return;
+    }
+    if(!featureEnabled){owner=explorer;box=input;}
+    apply(std::move(next),true);
+    selectAfterEnter=locked;
+}
 int key(MSG* msg,accelerator_register_t*){
     if(box && msg->message==WM_KEYDOWN && msg->wParam==VK_RETURN){
         auto focus=GetFocus();
@@ -637,6 +678,7 @@ void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
     toggle=reinterpret_cast<decltype(toggle)>(info->GetFunc("GetToggleCommandStateEx"));
     theme=reinterpret_cast<decltype(theme)>(info->GetFunc("GetThemeColor"));
     tooltip=reinterpret_cast<decltype(tooltip)>(info->GetFunc("TrackCtl_SetToolTip"));
+    translate::init(info);
     listenForEnter(featureEnabled);
 }
 void relayout(){
@@ -671,8 +713,10 @@ void setResultTag(ResultTag tag,bool keepFilters){
     if(!scopeLocation.empty())scopeLocation=rows->location();
     if(!active.query().empty())apply(active,true);
 }
-void submitted(){if(box && !applying)commit=true;}
+void submitted(){if(box && !applying && !translate::busy(mainField))commit=true;}
 bool command(WPARAM command){
+    if(LOWORD(command)==searchId && (HIWORD(command)==CBN_EDITCHANGE || HIWORD(command)==CBN_SELCHANGE))
+        translate::cancel(mainField);
     if(!featureEnabled || !box || applying)return false;
     if(LOWORD(command)!=searchId){
         // Refresh rebuilds the native results from the visible keywords.
@@ -752,11 +796,12 @@ void filterFolder(HWND explorer,const std::wstring& folder){
     apply(std::move(next),true,featureEnabled);
 }
 void update(HWND explorer){
+    auto input=GetDlgItem(explorer,searchId);
     if(!featureEnabled){
         if(owner && !applying && (owner!=explorer || parse(rows->search()).path!=active.path))detach();
+        if constexpr(translate::available)if(!applying)checkTranslation(explorer,input);
         return;
     }
-    auto input=GetDlgItem(explorer,searchId);
     if(owner!=explorer || input!=box)detach();
     if(!input)return;
     bool initial=!panel;
@@ -796,6 +841,7 @@ void update(HWND explorer){
     }
 #endif
     if(applying)return;
+    if constexpr(translate::available)checkTranslation(explorer,input);
     if(initial)refresh();
     auto query=rows->search();
     if(!scopeLocation.empty() && scopeLocation!=rows->location()){
@@ -839,23 +885,13 @@ void update(HWND explorer){
         (!option(enterOnly) && now-changed>=std::chrono::milliseconds(140));
     commit=false;
     if(!ready)return;
-    auto next=parse(query);
-    next.ucs=active.ucs;
-    next.metadata=active.metadata;
-    if(next.path.empty() && !active.path.empty()){
-        next.path=active.path;
-        // Backspacing into the quoted path must not turn a partial path
-        // into a new keyword. Only the path chip removes the scope.
-        if((L"\""+active.path+L"\"").compare(0,query.size(),query)==0)next.search.clear();
-    }
-    if(locked){
-        next=active.accumulate(std::move(next),fresh);
-        fresh=query.empty();
-    }
+    auto next=editedFilter(query);
+    if(locked)fresh=query.empty();
     apply(std::move(next),false);
     prepareNext();
 }
 void detach(){
+    translate::watchMain(nullptr,nullptr);
     arranging=true;
 #ifdef _WIN32
     watchLayout(false);
@@ -883,6 +919,7 @@ void detach(){
     commit=editing=arranging=restoreLeading=refreshScope=false;
 }
 void shutdown(){
+    translate::shutdown();
     resultTag={};
     listenForEnter(false);
     host=nullptr;
