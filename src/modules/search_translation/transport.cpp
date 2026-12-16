@@ -7,6 +7,7 @@
 #else
 #include <cerrno>
 #include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
