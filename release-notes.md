@@ -1,5 +1,15 @@
 # Requiem release notes
 
+## 0.0.33
+
+- **AI settings** now offers optional auto-polishing for AI sound search, AI sound design and manual Similarity text searches. It displays the revised description in the original language and leaves translation shortcuts unchanged.
+- In **Requiem → AI → AI sound search...**, describe a scene and press **Enter** to generate grouped suggestions. Click phrases to highlight them, then press **Ctrl+Enter** or click **Search**. The panel stays open while you audition sounds.
+- Open **Requiem → AI → AI sound design...** or use the new REAPER action for layers, alternative sources, Foley and FX suggestions. Refine a plan, copy it or click a material to search.
+- Use **Ctrl+Alt+Enter** in either search field to generate suggestions from existing text. **Requiem: AI sound search...** is available in both the Main and Media Explorer Actions lists.
+- The panel opens at its minimum size and remembers manual adjustments. Drag any edge or corner to resize it. Drag the bottom of the description field to adjust its height, or double-click it to restore the minimum window size.
+- Use REAPER’s title bar pin to keep the panel on top while you audition sounds.
+- Click the gear to change the number of groups or terms per group. Both default to Auto. A scroll bar appears on the right when the suggestions no longer fit.
+
 ## 0.0.32
 
 - Choose OpenAI, Google, DeepSeek or Zhipu in **Requiem → Search translation...**. The target language defaults to English.

@@ -9,6 +9,8 @@ Requiem 是一款 REAPER 原生扩展，可直接在媒体资源管理器（Medi
 - 在文件列表和预览区查看波形和内嵌封面。
 - 用本地 CLAP 模型根据参考音频或英文描述检索媒体资源管理器数据库。
 - 用快捷键翻译主搜索框或 Similarity 中的文字，选择用译文搜索或把译文追加到原文后搜索。
+- 在 **Requiem → AI → AI sound search...** 中描述场景，按 **Enter** 分析。单击选中一个或多个词条，再按 **Ctrl+Enter** 在主搜索框或 Similarity 中搜索。
+- 在 **Requiem → AI → AI sound design...** 中生成分层、创意素材、拟音和 FX 建议。可继续追问、复制整份方案或单击素材词搜索。
 - 试听时跳过静音，将独立音频片段拖入编排视图。
 - 调整文件列表行高，以及文件列表和侧栏的文字大小。
 
@@ -42,6 +44,6 @@ cmake --install build --config Release --prefix stage
 
 默认构建包含 Similarity。如需排除相似度页签、菜单和本地 CLAP 工作进程，请在第一条命令中添加 `-DREQUIEM_ENABLE_SIMILARITY=OFF`。
 
-搜索翻译可以单独移除。在第一条命令中添加 `-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF`，即可排除翻译客户端、设置窗口及快捷键。参见[独立模块和离线测试](src/modules/search_translation/README.md)。
+构建时可用 `-DREQUIEM_ENABLE_AI_SOUND_SEARCH=OFF` 移除[智能音效搜索](src/modules/ai_sound_search/README.md)，用 `-DREQUIEM_ENABLE_AI_SOUND_DESIGN=OFF` 移除[音效设计助手](src/modules/ai_sound_design/README.md)。`-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF` 会移除搜索翻译、两个 AI 窗口和[共用的模型客户端](src/modules/search_translation/README.md)。
 
 构建产物位于 `stage/UserPlugins`。各平台的配置选项请参阅[构建工作流](.github/workflows/build.yml)。

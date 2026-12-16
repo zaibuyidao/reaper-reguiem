@@ -1,4 +1,5 @@
 #include "translation.hpp"
+#include "polish.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -49,6 +50,13 @@ int main(){
     q.style=Style::description;
     CHECK(translate(q,stop,capture).text==q.text+" rain 露 🌧");
     CHECK(payload.find(q.target)!=payload.npos && payload.find("description")!=payload.npos);
+    CHECK(payload.find("polished_description")==payload.npos && payload.find("Polish only")==payload.npos);
+    CHECK(polish::clean("  雨夜，鞋底踩过水洼。\n")=="雨夜，鞋底踩过水洼。");
+    CHECK(polish::clean(" \r\n").empty() && polish::clean("one\nanother").empty());
+    CHECK(polish::clean(std::string(4097,'x')).empty() && polish::clean("{\"bad\":1}").empty());
+    CHECK(complete(q,polish::standalone(),stop,capture).text=="rain 露 🌧");
+    CHECK(payload.find("original language")!=payload.npos && payload.find(q.target)==payload.npos);
+    CHECK(payload.find("Translate the user's")==payload.npos);
     for(auto body:{"bad",R"({"choices":[]})",R"({"choices":[{"message":{"content":"  "}}]})",
                    R"({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})",
                    R"({"choices":[{"message":{"content":"two\nlines"}}]})"}){

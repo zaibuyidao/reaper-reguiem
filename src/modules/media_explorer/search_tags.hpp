@@ -16,6 +16,10 @@ void update(HWND explorer);
 void relayout();
 bool command(WPARAM command);
 void submitted();
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+std::string keywords();
+bool searchKeywords(HWND explorer,const std::string& text);
+#endif
 // A temporary list may supply a leading tag independent of the search filters.
 struct ResultTag {
     std::wstring label;

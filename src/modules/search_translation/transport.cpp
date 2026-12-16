@@ -31,7 +31,7 @@ struct Handle {
     void close(){if(h)CloseHandle(h);h=nullptr;}
     ~Handle(){close();}
 };
-bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled){
+bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout){
     wchar_t dir[MAX_PATH]{};
     auto n=GetSystemDirectoryW(dir,MAX_PATH);
     if(!n || n>=MAX_PATH)return false;
@@ -67,7 +67,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     DWORD written{};
     ok=WriteFile(writer.h,input.data(),DWORD(input.size()),&written,nullptr) && written==input.size();
     writer.close();
-    const auto deadline=Clock::now()+std::chrono::seconds(17);
+    const auto deadline=Clock::now()+std::chrono::seconds(timeout+2);
     while(ok && !cancelled && Clock::now()<deadline){
         DWORD count{};
         if(PeekNamedPipe(reader.h,nullptr,0,nullptr,&count,nullptr) && count){
@@ -84,7 +84,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     return false;
 }
 #else
-bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled){
+bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout){
     int fd[2];
     if(socketpair(AF_UNIX,SOCK_STREAM,0,fd))return false;
     posix_spawn_file_actions_t actions;
@@ -105,7 +105,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     posix_spawn_file_actions_destroy(&actions);
     close(fd[1]);
     if(!ok){close(fd[0]);return false;}
-    const auto deadline=Clock::now()+std::chrono::seconds(17);
+    const auto deadline=Clock::now()+std::chrono::seconds(timeout+2);
     size_t sent=0;
     bool done=false;
     while(!cancelled && Clock::now()<deadline){
@@ -135,10 +135,9 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     return done && WIFEXITED(status) && WEXITSTATUS(status)==0;
 }
 #endif
-}
-
-Response post(const char* url,const std::string& key,const std::string& json,const std::atomic_bool& cancelled){
-    std::string config="proto = \"=https\"\nconnect-timeout = 5\nmax-time = 15\nmax-filesize = 262144\n"
+Response sendRequest(const char* url,const std::string& key,const std::string& json,
+                     const std::atomic_bool& cancelled,int timeout){
+    std::string config="proto = \"=https\"\nconnect-timeout = 5\nmax-time = "+std::to_string(timeout)+"\nmax-filesize = 262144\n"
         "write-out = \"\\n%{http_code}\"\nheader = \"Content-Type: application/json\"\n";
     config+="url = \""+std::string(url)+"\"\nheader = \"Authorization: Bearer "+key+"\"\ndata-raw = \"";
     for(char c:json){
@@ -148,7 +147,7 @@ Response post(const char* url,const std::string& key,const std::string& json,con
     config+="\"\n";
     std::string output;
     output.reserve(maxResponse);
-    if(config.size()>60000 || cancelled || !exchange(config,output,cancelled))return {};
+    if(config.size()>60000 || cancelled || !exchange(config,output,cancelled,timeout))return {};
     auto i=output.rfind('\n');
     if(i==output.npos || output.size()-i!=4)return {};
     int code=0;
@@ -158,5 +157,12 @@ Response post(const char* url,const std::string& key,const std::string& json,con
     }
     output.resize(i);
     return {code,std::move(output)};
+}
+}
+Response post(const char* url,const std::string& key,const std::string& json,const std::atomic_bool& cancelled){
+    return sendRequest(url,key,json,cancelled,15);
+}
+Response postLong(const char* url,const std::string& key,const std::string& json,const std::atomic_bool& cancelled){
+    return sendRequest(url,key,json,cancelled,60);
 }
 }

@@ -3,6 +3,7 @@
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "search_translation.hpp"
+#include "ai_sound_search.hpp"
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -213,7 +214,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
-    translate::append(h);
+    sound_search::append(h);
     similarity::append(h);
     artwork_menu::append(h);
     ucs_menu::append(h);
@@ -264,6 +265,7 @@ bool action(unsigned id) {
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
     else if(translate::command(explorer,id))return true;
+    else if(sound_search::command(explorer,id))return true;
     else if(similarity::command(explorer,id))return true;
     else if(artwork_menu::command(explorer,id))return true;
     else if(ucs_menu::command(explorer,id)){ucs_menu::checks(popup);return true;}
@@ -379,6 +381,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     }
     if(msg==WM_INITMENUPOPUP && w){
         auto menu=HMENU(w);
+        if(popup && menu==sound_search::submenu(popup))return 0;
         if(popup && (menu==ucs_menu::submenu(popup) || menu==ucs_menu::languageMenu(popup))){
             ucs_menu::checks(popup);
             return 0;
@@ -465,6 +468,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    sound_search::detach();
     right_sidebar::detach();
     sidebar::detach();
     search_tags::detach();
@@ -535,6 +539,7 @@ void update(){
     similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
+    sound_search::update(explorer);
     right_sidebar::update(explorer,list,rows);
     auto play=audition::cursor(explorer);
     bool changed=play.has_value()!=cursor.has_value() ||

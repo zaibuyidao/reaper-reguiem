@@ -11,6 +11,7 @@
 #include "preview_path.hpp"
 #include "search_tags.hpp"
 #include "search_translation.hpp"
+#include "ai_sound_search.hpp"
 #include "sidebar.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -220,7 +221,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==rightSidebarId || translate::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==rightSidebarId || translate::owns(id) || sound_search::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -317,7 +318,7 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
-        translate::append(menu) && similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
+        sound_search::append(menu) && similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
         AppendMenuW(menu,MF_STRING,sizesId,L"Row height and text size...");
@@ -446,7 +447,8 @@ LRESULT CALLBACK explorerPopupInput(int code,WPARAM w,LPARAM l) {
         const auto& msg=*reinterpret_cast<const MSG*>(l);
         UINT command=msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN ? explorerPopup.selectedCommand : 0;
         if(msg.message==WM_LBUTTONUP || msg.message==WM_RBUTTONUP) {
-            for(auto menu:{similarity::submenu(explorerPopup.checkboxMenu),artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
+            for(auto menu:{sound_search::submenu(explorerPopup.checkboxMenu),similarity::submenu(explorerPopup.checkboxMenu),
+                           artwork_menu::submenu(explorerPopup.checkboxMenu),ucs_menu::languageMenu(explorerPopup.checkboxMenu),ucs_menu::submenu(explorerPopup.checkboxMenu),
                            gapMenu(explorerPopup.checkboxMenu),thresholdMenu(explorerPopup.checkboxMenu),
                            explorerPopup.sortMenu,explorerPopup.checkboxMenu}) {
                 if(!menu) continue;
@@ -691,6 +693,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     }
     if(m==WM_DESTROY) sizes::detach();
     if(m==WM_COMMAND && !l && translate::command(h,UINT(w)))return 0;
+    if(m==WM_COMMAND && !l && sound_search::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && similarity::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && artwork_menu::command(h,UINT(w)))return 0;
     if(m==WM_COMMAND && !l && ucs_menu::command(h,UINT(w))){
@@ -703,6 +706,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return 0;
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
+        sound_search::detach();
         right_sidebar::detach();
         computer_tree::detach();
         sidebar::detach();
@@ -716,6 +720,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         for(auto root:{waveformMenu,explorerPopup.checkboxMenu}) {
             if(!root || GetMenuState(root,toggleSegmentsId,MF_BYCOMMAND)==UINT(-1)) continue;
             if(opening==root) { updateRequiemChecks(root); return 0; }
+            if(opening==sound_search::submenu(root))return 0;
             // REAPER refreshes command states for every nested popup. Handle
             // our own children here so the host never clears their checkmarks.
             if(opening==ucs_menu::submenu(root) || opening==ucs_menu::languageMenu(root)){
@@ -829,6 +834,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             const auto menu=reinterpret_cast<HMENU>(l);
             const bool ours=menu && (menu==explorerPopup.checkboxMenu || menu==explorerPopup.sortMenu
                 || menu==gapMenu(explorerPopup.checkboxMenu) || menu==thresholdMenu(explorerPopup.checkboxMenu)
+                || menu==sound_search::submenu(explorerPopup.checkboxMenu)
                 || menu==similarity::submenu(explorerPopup.checkboxMenu)
                 || menu==artwork_menu::submenu(explorerPopup.checkboxMenu)
                 || menu==ucs_menu::submenu(explorerPopup.checkboxMenu)
@@ -1002,6 +1008,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
+    sound_search::detach();
     right_sidebar::detach();
     computer_tree::detach();
     sidebar::detach();
@@ -1049,6 +1056,7 @@ void service() {
     similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
+    sound_search::update(explorer);
     right_sidebar::update(explorer,list,resolver);
     updatePreviewSegments(explorer);
     if(!details(list) || std::all_of(listColumns.begin(),listColumns.end(),[](auto c){return c->hidden;})) {

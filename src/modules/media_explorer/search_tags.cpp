@@ -605,20 +605,21 @@ bool translateQuery(HWND input,bool appendText){
     translate::start(mainField,GetParent(input),input,silence::utf8(words),appendText);
     return true;
 }
+bool submitKeywords(HWND explorer,HWND input,const std::string& text){
+    if(!input || applying || (featureEnabled && (owner!=explorer || box!=input)))return false;
+    auto next=editedFilter(rows->search());
+    next.search=audition::decode(text.c_str());
+    if(next.search.empty() || silence::utf8(next.query()).size()>=512)return false;
+    if(!featureEnabled){owner=explorer;box=input;}
+    apply(std::move(next),true);
+    selectAfterEnter=locked;
+    return true;
+}
 void checkTranslation(HWND explorer,HWND input){
     translate::watchMain(input,translateQuery);
     if(translate::busy(mainField) && !option(enterOnly))translate::cancel(mainField);
     auto translated=translate::poll(mainField);
-    if(translated.empty())return;
-    auto next=editedFilter(rows->search());
-    next.search=audition::decode(translated.c_str());
-    if(next.search.empty() || silence::utf8(next.query()).size()>=512){
-        translate::tooLong(mainField);
-        return;
-    }
-    if(!featureEnabled){owner=explorer;box=input;}
-    apply(std::move(next),true);
-    selectAfterEnter=locked;
+    if(!translated.empty() && !submitKeywords(explorer,input,translated))translate::tooLong(mainField);
 }
 int key(MSG* msg,accelerator_register_t*){
     if(box && msg->message==WM_KEYDOWN && msg->wParam==VK_RETURN){
@@ -651,6 +652,21 @@ void listenForEnter(bool listen){
 }
 }
 bool enabled(){return featureEnabled;}
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+std::string keywords(){
+    auto query=rows->search();
+    return parse(query).search.empty()?std::string{}:silence::utf8(editedFilter(query).search);
+}
+bool searchKeywords(HWND explorer,const std::string& text){
+    // A plain path filter does not group a single keyword chip. Keep each
+    // alternative under that path when a selection generates several terms.
+    auto filter=editedFilter(rows->search());
+    if(!filter.path.empty() && !filter.grouped() && filter.ucs.expression.empty() &&
+       filter.metadata.expression.empty() && text.find(" OR ")!=text.npos)
+        return submitKeywords(explorer,GetDlgItem(explorer,searchId),"( "+text+" )");
+    return submitKeywords(explorer,GetDlgItem(explorer,searchId),text);
+}
+#endif
 std::wstring galleryFilter(){return featureEnabled?active.query():std::wstring{};}
 bool filteringUcs(){return !active.ucs.expression.empty();}
 void toggleEnabled(HWND explorer){

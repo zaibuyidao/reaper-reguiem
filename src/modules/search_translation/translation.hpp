@@ -18,12 +18,16 @@ inline constexpr Service services[]={
 };
 
 enum class Style { keywords, description };
+struct Context {
+    std::string question,answer;
+};
 struct Request {
     Provider provider=Provider::zhipu;
     std::string key, model, target="English";
     std::string text;
     Style style=Style::keywords;
     bool append=false;
+    std::optional<Context> previous;
 };
 struct Result {
     std::string text, error;
@@ -35,6 +39,10 @@ struct Response {
 using Transport=Response (*)(const char* url,const std::string& key,const std::string& json,
                              const std::atomic_bool& cancelled);
 Response post(const char*,const std::string&,const std::string&,const std::atomic_bool&);
+Response postLong(const char*,const std::string&,const std::string&,const std::atomic_bool&);
+// Chat completions share provider selection, validation, HTTP and cancellation.
+// Each operation owns its system prompt and output format.
+Result complete(const Request&,const std::string& system,const std::atomic_bool&,Transport=post);
 Result translate(const Request&,const std::atomic_bool& cancelled,Transport transport=post);
 
 // Own one session per field. Only the worker touches the transport. All public
@@ -43,14 +51,16 @@ class Session {
 public:
     explicit Session(Transport transport=post):send(transport){}
     ~Session(){shutdown();}
-    void start(Request request);
+    // A custom prompt uses the shared completion client without translation postprocessing.
+    void start(Request request,std::string prompt={});
     void cancel();
     void shutdown();
     std::optional<Result> poll();
 private:
     Transport send;
+    struct Job { Request request; std::string prompt; };
     std::atomic_bool cancelled{false};
     std::future<Result> worker;
-    std::optional<Request> queued;
+    std::optional<Job> queued;
 };
 }

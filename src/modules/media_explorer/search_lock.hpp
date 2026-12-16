@@ -1,5 +1,5 @@
 #pragma once
-#include "artwork.hpp"
+#include "toolbar_icon.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -88,40 +88,12 @@ inline bool openFolderPixel(double x,double y){
 }
 enum class Icon { unlocked,locked,folder,openFolder,count };
 inline void drawIcon(HDC dc,RECT area,Icon glyph,int ink,int background){
+    static ToolbarIcon cache[int(Icon::count)];
     int side=std::min(int(area.right),int(area.bottom));
-    if(side<1)return;
-    int left=(area.right-side)/2,top=(area.bottom-side)/2;
-#ifdef __APPLE__
-    int size=side*2; // backing pixels on Retina
-#else
-    int size=side;
-#endif
-    struct Cache { covers::Image image;int ink{},bg{}; };
-    static Cache cache[int(Icon::count)];
-    auto& entry=cache[int(glyph)];
-    auto& icon=entry.image;
-    if(icon.w!=size || ink!=entry.ink || background!=entry.bg){
-        entry.ink=ink;entry.bg=background;
-        icon.w=icon.h=size;
-#ifdef _WIN32
-        icon.opaque=true;
-#endif
-        icon.pixels.resize(size*size);
-        constexpr int samples=8,n=samples*samples;
-        double step=20./(size*samples);
-        for(int y=0;y<size;++y)for(int x=0;x<size;++x){
-            unsigned hits=0;
-            for(int j=0;j<samples;++j)for(int i=0;i<samples;++i){
-                double px=(x*samples+i+.5)*step,py=(y*samples+j+.5)*step;
-                if(glyph==Icon::folder)hits+=folderPixel(px,py);
-                else if(glyph==Icon::openFolder)hits+=openFolderPixel(px,py);
-                else hits+=lockPixel(px,py,glyph==Icon::locked);
-            }
-            auto blend=[=](unsigned fg,unsigned bg){return (fg*hits+bg*(n-hits)+n/2)/n;};
-            icon.pixels[y*size+x]=0xff000000u|(blend(GetRValue(ink),GetRValue(background))<<16)|
-                (blend(GetGValue(ink),GetGValue(background))<<8)|blend(GetBValue(ink),GetBValue(background));
-        }
-    }
-    covers::paint(dc,icon,{left,top,left+side,top+side});
+    cache[int(glyph)].draw(dc,area,side,ink,background,[glyph](double x,double y){
+        if(glyph==Icon::folder)return folderPixel(x,y);
+        if(glyph==Icon::openFolder)return openFolderPixel(x,y);
+        return lockPixel(x,y,glyph==Icon::locked);
+    });
 }
 }

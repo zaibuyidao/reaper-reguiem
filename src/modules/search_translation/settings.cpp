@@ -3,6 +3,8 @@
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 #endif
 #include "search_translation.hpp"
+#include "settings.hpp"
+#include "settings_layout.h"
 #include "credentials.hpp"
 #include "ucs_languages.hpp"
 #include "preview_io.hpp"
@@ -25,10 +27,18 @@ namespace {
 using namespace translation;
 constexpr char section[]="Requiem";
 constexpr char providerKey[]="TranslationProvider",languageKey[]="TranslationTarget";
+constexpr char polishKey[]="AIPolishDescriptions";
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+constexpr char groupsKey[]="AISoundSearchGroups",termsKey[]="AISoundSearchTermsPerGroup";
+#endif
 const char* (*read)(const char*,const char*){};
 void (*save)(const char*,const char*,const char*,bool){};
 struct Options {
     size_t provider=size_t(Provider::zhipu),language=0;
+    bool polish{};
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+    ::sound_search::Counts counts;
+#endif
     std::array<std::string,std::size(services)> models;
     Request makeRequest() const{
         Request request;
@@ -39,7 +49,7 @@ struct Options {
     }
 } options;
 std::string modelKey(size_t i){return std::string("TranslationModel_")+services[i].id;}
-enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId };
+enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId,GroupsId,TermsId,PolishId };
 struct Draft {
     Options values;
     std::array<std::optional<std::string>,std::size(services)> keys;
@@ -50,22 +60,39 @@ struct Draft {
 Draft* draft{};
 
 #ifndef _WIN32
+constexpr int settingsHeight=SETTINGS_HEIGHT;
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+constexpr char title[]="AI settings";
+#else
+constexpr char title[]="Search translation";
+#endif
 void controls(HWND h,int){
     SWELL_MakeSetCurParms(2,2,0,0,h,false,false);
-    SWELL_MakeLabel(-1,"Provider",-1,10,12,78,14,0);
-    SWELL_MakeCombo(ProviderId,91,10,199,15,CBS_DROPDOWNLIST);
-    SWELL_MakeLabel(-1,"Model",-1,10,35,78,14,0);
-    SWELL_MakeEditField(ModelId,91,33,199,15,0);
-    SWELL_MakeLabel(-1,"API key",-1,10,58,78,14,0);
-    SWELL_MakeEditField(KeyId,91,56,199,15,ES_PASSWORD);
-    SWELL_MakeLabel(-1,"Target language",-1,10,81,78,14,0);
-    SWELL_MakeCombo(LanguageId,91,79,199,15,CBS_DROPDOWNLIST);
-    SWELL_MakeLabel(-1,"Ctrl+Enter translates and searches. Ctrl+Shift+Enter appends.",-1,10,104,280,14,0);
-    SWELL_MakeLabel(-1,"For the main search box, enable REAPER's Enter-only search.",-1,10,118,280,14,0);
-    SWELL_MakeLabel(-1,"",StatusId,10,136,280,24,0);
-    SWELL_MakeButton(0,"Test connection",TestId,10,165,85,17,0);
-    SWELL_MakeButton(1,"OK",IDOK,174,165,55,17,0);
-    SWELL_MakeButton(0,"Cancel",IDCANCEL,235,165,55,17,0);
+    SWELL_MakeLabel(-1,"Provider",-1,7,8,55,12,0);
+    SWELL_MakeCombo(ProviderId,64,7,177,13,CBS_DROPDOWNLIST);
+    SWELL_MakeLabel(-1,"Model",-1,7,25,55,12,0);
+    SWELL_MakeEditField(ModelId,64,24,177,13,0);
+    SWELL_MakeLabel(-1,"API key",-1,7,42,55,12,0);
+    SWELL_MakeEditField(KeyId,64,41,177,13,ES_PASSWORD);
+    SWELL_MakeLabel(-1,"Target language",-1,7,59,55,12,0);
+    SWELL_MakeCombo(LanguageId,64,58,177,13,CBS_DROPDOWNLIST);
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+    SWELL_MakeGroupBox("AI sound search",-1,7,74,234,32,0);
+    SWELL_MakeLabel(-1,"Groups",-1,14,87,30,12,0);
+    SWELL_MakeCombo(GroupsId,44,86,59,13,CBS_DROPDOWNLIST);
+    SWELL_MakeLabel(-1,"Terms per group",-1,118,87,57,12,0);
+    SWELL_MakeCombo(TermsId,175,86,59,13,CBS_DROPDOWNLIST);
+#else
+    SWELL_MakeLabel(-1,"Ctrl+Enter translates and searches. Ctrl+Shift+Enter appends.",-1,7,78,234,12,0);
+    SWELL_MakeLabel(-1,"For the main search box, enable REAPER's Enter-only search.",-1,7,91,234,12,0);
+#endif
+#ifdef POLISH_LABEL
+    SWELL_MakeCheckBox(POLISH_LABEL,PolishId,7,110,234,12,BS_AUTOCHECKBOX);
+#endif
+    SWELL_MakeLabel(-1,"",StatusId,7,settingsHeight-38,234,16,0);
+    SWELL_MakeButton(0,"Test connection",TestId,7,settingsHeight-22,73,15,0);
+    SWELL_MakeButton(1,"OK",IDOK,136,settingsHeight-22,50,15,0);
+    SWELL_MakeButton(0,"Cancel",IDCANCEL,191,settingsHeight-22,50,15,0);
 }
 #endif
 void label(HWND h,int id,const std::string& value){
@@ -103,12 +130,17 @@ void capture(HWND h){
     draft->keys[i]=text(h,KeyId);
     auto language=size_t(SendMessage(GetDlgItem(h,LanguageId),CB_GETCURSEL,0,0));
     if(language<ucs::languageCount)draft->values.language=language;
+    if(GetDlgItem(h,PolishId))draft->values.polish=IsDlgButtonChecked(h,PolishId)==BST_CHECKED;
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+    draft->values.counts.groups=int(SendMessage(GetDlgItem(h,GroupsId),CB_GETCURSEL,0,0));
+    draft->values.counts.terms=int(SendMessage(GetDlgItem(h,TermsId),CB_GETCURSEL,0,0));
+#endif
 }
 void status(HWND h){
 #ifdef __linux__
     label(h,StatusId,std::string("Session key only. To keep it, set ")+services[draft->values.provider].environment+".");
 #else
-    label(h,StatusId,"Only translation shortcuts send your search text to the selected provider.");
+    label(h,StatusId,"The provider receives your text. API charges may apply.");
 #endif
 }
 void load(HWND h,size_t i){
@@ -132,6 +164,11 @@ bool apply(HWND h){
     if(save){
         save(section,providerKey,services[options.provider].id,true);
         save(section,languageKey,ucs::languages[options.language].code,true);
+        if(GetDlgItem(h,PolishId))save(section,polishKey,options.polish?"1":"0",true);
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+        save(section,groupsKey,std::to_string(options.counts.groupCount()).c_str(),true);
+        save(section,termsKey,std::to_string(options.counts.termCount()).c_str(),true);
+#endif
         for(size_t i=0;i<std::size(services);++i)
             save(section,modelKey(i).c_str(),options.models[i].c_str(),true);
     }
@@ -145,6 +182,17 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
         for(auto& language:ucs::languages)add(h,LanguageId,language.title);
         SendMessage(GetDlgItem(h,ProviderId),CB_SETCURSEL,options.provider,0);
         SendMessage(GetDlgItem(h,LanguageId),CB_SETCURSEL,options.language,0);
+        if(GetDlgItem(h,PolishId))CheckDlgButton(h,PolishId,options.polish?BST_CHECKED:BST_UNCHECKED);
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+        auto countMenu=[&](int id,const char* automatic,int maximum,int value){
+            add(h,id,automatic);
+            for(int n=1;n<=maximum;++n)add(h,id,std::to_string(n).c_str());
+            SendMessage(GetDlgItem(h,id),CB_SETCURSEL,value,0);
+        };
+        auto counts=options.counts;
+        countMenu(GroupsId,"Auto (2-5)",counts.maxGroups,counts.groupCount());
+        countMenu(TermsId,"Auto (2-3)",counts.maxTerms,counts.termCount());
+#endif
         load(h,options.provider);
         return TRUE;
     }
@@ -187,6 +235,10 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
 }
 }
 
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+::sound_search::Counts configuredCounts(){return options.counts;}
+#endif
+bool polishDescriptions(){return options.polish;}
 Request configuredRequest(){
     auto request=options.makeRequest();
     request.key=readKey(request.provider);
@@ -200,6 +252,14 @@ void loadOptions(reaper_plugin_info_t* info){
         return std::string(value?value:"");
     };
     options={};
+    options.polish=setting(polishKey)=="1";
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+    auto number=[&](const char* key){
+        auto value=setting(key);
+        return value.size()==1 && value[0]>='1' && value[0]<='9'?value[0]-'0':0;
+    };
+    options.counts={number(groupsKey),number(termsKey)};
+#endif
     auto name=setting(providerKey);
     for(size_t i=0;i<std::size(services);++i){
         if(name==services[i].id)options.provider=i;
@@ -229,7 +289,7 @@ bool command(HWND owner,unsigned id){
 #ifdef _WIN32
     DialogBoxW(reinterpret_cast<HINSTANCE>(&__ImageBase),MAKEINTRESOURCEW(304),owner,dialog);
 #else
-    SWELL_DialogResourceIndex resource{MAKEINTRESOURCE(304),"Search translation",4,controls,600,384,nullptr};
+    SWELL_DialogResourceIndex resource{MAKEINTRESOURCE(304),title,4,controls,2*248,2*settingsHeight,nullptr};
     SWELL_DialogBox(&resource,resource.resid,owner,dialog,0);
 #endif
     draft=nullptr;

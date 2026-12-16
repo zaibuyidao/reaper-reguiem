@@ -1,22 +1,40 @@
 #include <windows.h>
+#include "settings_layout.h"
 
-304 DIALOGEX 0, 0, 300, 192
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+#define SETTINGS_TITLE "AI settings"
+#else
+#define SETTINGS_TITLE "Search translation"
+#endif
+
+304 DIALOGEX 0, 0, 248, SETTINGS_HEIGHT
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Search translation"
+CAPTION SETTINGS_TITLE
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "&Provider", -1, 10, 13, 78, 12
-    COMBOBOX 1300, 91, 10, 199, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "&Model", -1, 10, 36, 78, 12
-    EDITTEXT 1301, 91, 33, 199, 16, ES_AUTOHSCROLL
-    LTEXT "&API key", -1, 10, 59, 78, 12
-    EDITTEXT 1302, 91, 56, 199, 16, ES_PASSWORD | ES_AUTOHSCROLL
-    LTEXT "&Target language", -1, 10, 82, 78, 12
-    COMBOBOX 1303, 91, 79, 199, 165, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Ctrl+Enter translates and searches. Ctrl+Shift+Enter appends.", -1, 10, 106, 280, 12
-    LTEXT "For the main search box, enable REAPER's Enter-only search.", -1, 10, 120, 280, 12
-    LTEXT "", 1304, 10, 137, 280, 23, SS_NOPREFIX
-    PUSHBUTTON "Test connection", 1305, 10, 165, 85, 17
-    DEFPUSHBUTTON "OK", IDOK, 174, 165, 55, 17
-    PUSHBUTTON "Cancel", IDCANCEL, 235, 165, 55, 17
+    LTEXT "&Provider", -1, 7, 9, 55, 10
+    COMBOBOX 1300, 64, 7, 177, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Model", -1, 7, 26, 55, 10
+    EDITTEXT 1301, 64, 24, 177, 13, ES_AUTOHSCROLL
+    LTEXT "&API key", -1, 7, 43, 55, 10
+    EDITTEXT 1302, 64, 41, 177, 13, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&Target language", -1, 7, 60, 55, 10
+    COMBOBOX 1303, 64, 58, 177, 165, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+#ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
+    GROUPBOX "AI sound search", -1, 7, 74, 234, 32
+    LTEXT "&Groups", -1, 14, 88, 30, 10
+    COMBOBOX 1306, 44, 86, 59, 115, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Terms per g&roup", -1, 118, 88, 57, 10
+    COMBOBOX 1307, 175, 86, 59, 95, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+#else
+    LTEXT "Ctrl+Enter translates and searches. Ctrl+Shift+Enter appends.", -1, 7, 78, 234, 12
+    LTEXT "For the main search box, enable REAPER's Enter-only search.", -1, 7, 91, 234, 12
+#endif
+#ifdef POLISH_LABEL
+    AUTOCHECKBOX POLISH_LABEL, 1308, 7, 110, 234, 12, WS_TABSTOP
+#endif
+    LTEXT "", 1304, 7, SETTINGS_HEIGHT-38, 234, 16, SS_NOPREFIX
+    PUSHBUTTON "Test connection", 1305, 7, SETTINGS_HEIGHT-22, 73, 15
+    DEFPUSHBUTTON "OK", IDOK, 136, SETTINGS_HEIGHT-22, 50, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 191, SETTINGS_HEIGHT-22, 50, 15
 END

@@ -81,7 +81,7 @@ The tag bar shows one **CatID** or **Category** tag. Selecting another entry rep
 
 1. Open an audio database in Media Explorer and select **Similarity** at the bottom of the left sidebar. Use an English description or choose reference audio.
 2. Similarity requires 64-bit Python 3.10, 3.11, or 3.12. **Setup** shows the detected version and offers a Python 3.12 download. Confirm CLAP installation and indexing of the current database. Setup downloads dependencies and a model of about 1.86 GB. Allow several GB of free space. Audio stays on your computer. The environment and index live in `Requiem/Data/Similarity` under the REAPER resource directory.
-3. To search by sound, type a short English description such as **Metal bells ringing** and press Enter or click **Text search**. The query compares the description with the indexed audio and leaves the main keyword box free. Existing CLAP installations prompt once to add text support, including about 500 MB of local model data. The search runs offline and reuses your audio index.
+3. To search by sound, type a short English description such as **Metal bells ringing** and press Enter or click **Text search**. The query compares the description with the indexed audio and leaves the main keyword box free. Existing CLAP installations prompt once to add text support, including about 500 MB of local model data. CLAP reuses your audio index and runs offline by default. Enabling auto-polish sends manually submitted descriptions to your AI provider first.
 4. For audio search, drop files onto the tab or click **Add audio...**. Click anywhere in the filename row except **×** to select a reference. In separate search mode, this clears the description and switches to audio search. Ctrl-click or Shift-click to select multiple references. On macOS, use the corresponding system modifier keys. Choose **Match any** for the highest score across references or **Match all** for the lowest.
    - Click the waveform below the filename row to play from that point, even when stopped or paused. The vertical cursor and timer follow playback. Adjust the volume in Media Explorer. The play button toggles pause and resume. Stop resets the position.
    - Use **×** to remove a reference or **Clear** to remove all references.
@@ -99,9 +99,48 @@ Each drive shows its letter and volume label, for example `E:\ [SFX]`. If the la
 
 ## File list
 
+### AI sound search
+
+Choose **Requiem → AI → AI sound search...** in Media Explorer. To assign a shortcut, find **Requiem: AI sound search...** in the **Main** or **Media Explorer** section of REAPER’s Actions list.
+
+The panel opens at its minimum size the first time. Drag any edge or corner to resize the panel, or drag the bottom edge of the description field to adjust its height. REAPER remembers manual adjustments. Double-click the bottom edge of the field to restore the minimum window size and keep your suggestions and selections.
+
+If REAPER shows a pin in the title bar, click it to keep the panel on top while you audition sounds. Click it again to release the panel.
+
+1. Describe the sound in the top field and press **Enter** to analyze it. Use **Shift+Enter** for a new line. Click the refresh icon to analyze again, or the stop icon to cancel.
+2. Click phrases in any group to highlight them. Click again to deselect. You can also navigate with the arrow keys and toggle a phrase with **Space**. Typing and selecting phrases leave the file list unchanged.
+3. Review the search text at the bottom left. Click the arrow beside **Search** to choose **Media Explorer** or **Similarity**. A check mark identifies the current destination. Switching keeps your selection and updates the preview. With at least one phrase selected, press **Ctrl+Enter** or click **Search**. The panel stays open while you audition sounds. Press **Esc** to close it.
+
+The main search joins phrases with `OR` by default. **Similarity** combines them into one description for text or combined audio and text search. English works best with CLAP. Right-click the phrases to copy your selection, switch to append mode or choose **Match all (AND)** for the main search. Hover to see the full phrase and any suggested UCS category. Categories do not apply filters.
+
+In the original main search box or **Similarity** description field, **Ctrl+Alt+Enter** opens the panel and analyzes existing text. An empty field just opens the panel. **Ctrl+Enter** in those fields still translates and searches.
+
+Click the gear to open **AI settings**. The provider, API key, model and target language are shared with search translation. Each analysis sends the description to the selected provider and may incur charges. Audio stays local.
+
+Under **AI sound search**, set **Groups** to Auto (2–5) or a number from 1 to 6. Set **Terms per group** to Auto (2–3) or a number from 1 to 4. Both default to Auto and can be changed independently. Click **OK** to apply the settings to the next analysis. You may see fewer terms if the model returns fewer usable phrases or repeats them. Phrases wrap to fit the panel. The panel expands automatically to show up to six rows. If more rows are available, use the scroll bar on the right, the mouse wheel, or **Page Up** and **Page Down**.
+
+### AI sound design
+
+Open **Requiem → AI → AI sound design...** or run **Requiem: AI sound design...** from the Main or Media Explorer Actions list. Describe a sound, then click **Design** or press **Enter**. Use **Shift+Enter** for a new line.
+
+- Switch between **Layers**, **Sources**, **Foley** and **FX chain** without a new request. The plan uses the language of the brief. FX suggestions are starting points for manual adjustments.
+- Choose **Media Explorer** or **Similarity** under **Search in**. Click a phrase below the instructions to search immediately. Phrases use the target language in **AI settings**. Switching pages or receiving a plan does not change the current search.
+- Enter a follow-up and press **Enter** or click **Update** to revise the plan. **Stop** or **Esc** cancels a pending request. If a request fails, the previous plan remains available.
+- **Copy plan** copies all four sections and their keywords. **New** clears the plan. Closing the panel clears the conversation.
+
+The provider receives your description. A follow-up also sends the original brief and the most recent plan. Start a new plan before switching providers. Requests can incur API charges. No audio or project files are sent.
+
+### Polish sound descriptions
+
+In **Requiem → AI → AI settings...**, select **Auto-polish descriptions in AI tools and Similarity** and click **OK** to save. The option is off by default. The model rewrites your input in its original language while preserving sources, timing and constraints. **Target language** still controls search terms and translations.
+
+- **AI sound search** and **AI sound design** request the rewrite together with the suggestions, plan or revision. The input field shows the polished text. In sound design, type over the selected text to enter a follow-up.
+- A manual **Similarity** text or combined search makes one request to polish the description before searching with the displayed text. Only text goes to the provider. Audio stays local. API charges may apply.
+- Typing, clicking a suggested phrase and using either translation shortcut skip polishing. A failed request leaves your input intact. A late response cannot overwrite new edits.
+
 ### Translate search text on demand
 
-Open **Requiem → Search translation...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test connection** sends the word `rain` with the current settings. Select **OK** to save.
+Open **Requiem → AI → AI settings...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test connection** sends the word `rain` with the current settings. Select **OK** to save.
 
 For the main search box, enable REAPER’s option to update search only on Enter. Live search keeps its existing behavior. The shortcuts also work independently in the **Similarity** description field. English is recommended for the local CLAP model.
 

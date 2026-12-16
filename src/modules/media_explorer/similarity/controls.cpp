@@ -8,6 +8,7 @@
 #include "preview_io.hpp"
 #include "sidebar.hpp"
 #include "search_translation.hpp"
+#include "ai_sound_search.hpp"
 #include "silence.hpp"
 
 namespace media::similarity {
@@ -18,6 +19,7 @@ constexpr int limits[]={50,100,200,500};
 struct Controls {
     HWND add{},clear{},scope{},top{},match{},search{},setup{},description{},textSearch{},combine{},balance{};
     Scopes choices;
+    std::string suppliedText;
     int width=-1,height{},bar{},dark=-1;
     bool multi{},busy{},retry{},combined{};
 } controls;
@@ -63,7 +65,7 @@ std::string description(){
     return text;
 #endif
 }
-void submitText(){
+void submitText(bool userInput){
     translate::cancel(field);
     if(!pane.window)return;
     auto value=description();
@@ -79,15 +81,20 @@ void submitText(){
         pane.redraw();
         return;
     }
-    pane.prompt=value.substr(first,value.find_last_not_of(' ')-first+1);
+    value=value.substr(first,value.find_last_not_of(' ')-first+1);
+    // Translations, clicked suggestions and previous rewrites already have their final wording.
+    if(userInput && value!=controls.suppliedText &&
+       translate::polishSimilarity(pane.owner,controls.description,value))return;
+    pane.prompt=std::move(value);
     if(!pane.combine)for(auto& ref:pane.refs)ref.selected=false;
     pane.search();
 }
 void enterText(){
+    if(sound_search::fromEdit(true))return;
     bool appendText{};
     if(pane.window && translate::shortcut(appendText))
         translate::start(field,pane.owner,controls.description,description(),appendText);
-    else submitText();
+    else submitText(true);
 }
 void appendChoice(HWND box,const std::string& text){
 #ifdef _WIN32
@@ -152,23 +159,36 @@ void refreshScopes(){
     populateScopes();
 }
 }
-void checkTranslation(){
-    auto value=translate::poll(field);
-    if(!pane.window || value.empty())return;
+static bool setDescription(const std::string& value){
     auto wide=audition::decode(value.c_str());
-    if(wide.empty() || wide.size()>1023 || value.size()>=4096){
-        translate::tooLong(field);
-        return;
-    }
+    if(wide.empty() || wide.size()>1023 || value.size()>=4096)return false;
 #ifdef _WIN32
     SetWindowTextW(controls.description,wide.c_str());
 #else
     SetWindowText(controls.description,value.c_str());
 #endif
-    submitText();
+    controls.suppliedText=value;
+    submitText(false);
+    return true;
 }
+void checkTranslation(){
+    auto value=translate::poll(field);
+    if(pane.window && !value.empty() && !setDescription(value))translate::tooLong(field);
+}
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+HWND descriptionBox(){return pane.window?controls.description:nullptr;}
+std::string descriptionText(){return descriptionBox()?description():std::string{};}
+const char* searchDescription(const std::string& text){
+    sidebar::showSimilarity();
+    if(!descriptionBox() || !IsWindowVisible(controls.description))return "Open the Similarity tab in the sidebar first.";
+    if(!setDescription(text))return "The description is too long. Select fewer keywords.";
+    if(pane.combine && !pane.selected())return "Select reference audio or turn off Combine audio and text.";
+    return nullptr;
+}
+#endif
 void clearPrompt(){
     translate::cancel(field);
+    controls.suppliedText.clear();
     pane.prompt.clear();
     if(!pane.window)return;
 #ifdef _WIN32
@@ -323,7 +343,10 @@ void controlCommand(WPARAM w){
         return;
     }
     if(id==Description){
-        if(event==EN_CHANGE)translate::cancel(field);
+        if(event==EN_CHANGE){
+            controls.suppliedText.clear();
+            translate::cancel(field);
+        }
 #ifdef _WIN32
         if(event==EN_SETFOCUS)sidebar::watchSearchEdit(c.description,enterText);
         else if(event==EN_KILLFOCUS)sidebar::watchSearchEdit(nullptr);
@@ -346,7 +369,7 @@ void controlCommand(WPARAM w){
         if(id==Add)addFiles();
         else if(id==Clear)pane.remove(-1);
         else if(id==Search)pane.search();
-        else if(id==TextSearch)submitText();
+        else if(id==TextSearch)submitText(true);
         else if(id==Setup){
             if(pane.worker.busy)command(pane.owner,cancelJob);
             else pane.setupMenu();

@@ -31,8 +31,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,0,32,0
- PRODUCTVERSION 0,0,32,0
+ FILEVERSION 0,0,33,0
+ PRODUCTVERSION 0,0,33,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_DLL
 BEGIN
@@ -41,8 +41,8 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "ProductName", "Requiem"
-            VALUE "FileVersion", "0.0.32.0"
-            VALUE "ProductVersion", "0.0.32.0"
+            VALUE "FileVersion", "0.0.33.0"
+            VALUE "ProductVersion", "0.0.33.0"
             VALUE "InternalName", "Requiem"
             VALUE "OriginalFilename", "reaper_requiem-x64.dll"
             VALUE "FileDescription", "REAPER enhancements"

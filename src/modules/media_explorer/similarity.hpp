@@ -1,11 +1,17 @@
 #pragma once
 #include "reaper_plugin.h"
+#include <string>
 #ifdef _WIN32
 #include <commctrl.h>
 #endif
 
 namespace requiem { class RowResolver; }
 namespace media::similarity {
+#if defined(REQUIEM_ENABLE_SIMILARITY) && defined(REQUIEM_ENABLE_AI_TOOLS)
+HWND descriptionBox();
+std::string descriptionText();
+const char* searchDescription(const std::string& text);
+#endif
 #ifdef REQUIEM_ENABLE_SIMILARITY
 inline constexpr char tabLabel[]="Similarity";
 void init(reaper_plugin_info_t*,const char*,requiem::RowResolver&);

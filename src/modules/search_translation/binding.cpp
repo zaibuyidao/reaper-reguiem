@@ -1,10 +1,11 @@
 #include "search_translation.hpp"
-#include "translation.hpp"
+#include "settings.hpp"
+#include "polish.hpp"
+#include "ai_sound_search.hpp"
 #include "silence.hpp"
 #include <chrono>
 
 namespace media::translate {
-translation::Request configuredRequest();
 void loadOptions(reaper_plugin_info_t*);
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -13,11 +14,13 @@ struct Pending {
     translation::Session session;
     HWND input{},location{};
     std::string original,folder;
+    bool polishing{};
     Clock::time_point hide{};
     void clear(){
         if(hide!=Clock::time_point{} && tooltip)tooltip("",0,0,false);
         hide={};
         input=location=nullptr;
+        polishing=false;
         original.clear();
         folder.clear();
     }
@@ -61,6 +64,12 @@ int intercept(MSG* msg,accelerator_register_t*){
     if(msg->lParam&(1<<30))return claimed;
     claimed=false;
 #endif
+    if(sound_search::fromEdit(false)){
+#ifdef _WIN32
+        claimed=true;
+#endif
+        return 1;
+    }
     bool appendText{};
     if(!shortcut(appendText)){
         cancel(Field::main);
@@ -124,26 +133,39 @@ void cancel(Field field){
 }
 bool busy(Field field){return fields[size_t(field)].input!=nullptr;}
 void tooLong(Field field){
-    fields[size_t(field)].show("Translation is too long for the search field.",5);
+    fields[size_t(field)].show("The result is too long for the search field.",5);
 }
-void start(Field field,HWND explorer,HWND input,const std::string& text,bool appendText){
+static void begin(Field field,HWND explorer,HWND input,const std::string& text,bool appendText,bool polishing){
     cancel(field);
     if(text.find_first_not_of(" \t\r\n")==text.npos)return;
     auto& f=fields[size_t(field)];
     auto request=configuredRequest();
     if(request.key.empty()){
+#ifdef REQUIEM_ENABLE_AI_TOOLS
+        f.show("Set an API key in Requiem > AI > AI settings.",5);
+#else
         f.show("Set an API key in Requiem > Search translation.",5);
+#endif
         return;
     }
     request.style=field==Field::main?translation::Style::keywords:translation::Style::description;
     request.text=text;
     request.append=appendText;
     f.input=input;
+    f.polishing=polishing;
     f.original=contents(input);
     f.location=GetDlgItem(explorer,1002);
     if(f.location)f.folder=contents(f.location);
-    f.session.start(std::move(request));
-    f.show("Translating...",17);
+    f.session.start(std::move(request),polishing?translation::polish::standalone():std::string{});
+    f.show(polishing?"Polishing description...":"Translating...",17);
+}
+void start(Field field,HWND explorer,HWND input,const std::string& text,bool appendText){
+    begin(field,explorer,input,text,appendText,false);
+}
+bool polishSimilarity(HWND explorer,HWND input,const std::string& text){
+    if(!polishDescriptions())return false;
+    begin(Field::similarity,explorer,input,text,false,true);
+    return true;
 }
 std::string poll(Field field){
     auto& f=fields[size_t(field)];
@@ -158,6 +180,10 @@ std::string poll(Field field){
     }
     auto result=f.session.poll();
     if(!result)return {};
+    if(f.polishing && result->error.empty()){
+        result->text=translation::polish::clean(result->text);
+        if(result->text.empty())result->error="No usable polished description. Original text kept.";
+    }
     f.clear();
     if(!result->error.empty())f.show(result->error.c_str(),5);
     return result->text;

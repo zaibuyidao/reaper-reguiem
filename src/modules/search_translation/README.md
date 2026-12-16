@@ -25,6 +25,8 @@ Call `session.poll()` on each UI tick. The first poll starts the worker. A compl
 
 ## REAPER integration
 
+The optional [description polishing helper](polish.hpp) adds a `polished_description` field to the existing structured requests for sound search and sound design. Direct Similarity text submissions use a separate same-language prompt when the option is enabled. Translations and searches initiated by a suggestion skip that prompt.
+
 [settings.cpp](settings.cpp), [settings.rc](settings.rc), [credentials.cpp](credentials.cpp) and [binding.cpp](binding.cpp) implement the host adapter. The [Media Explorer interface](../media_explorer/search_translation.hpp) supplies no-op functions when built with `-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF`. This excludes the library, json11, credential handling, keyboard interception and settings resources. The Similarity build option is independent.
 
 The main field uses Media Explorer's existing filter parser and submit path. The Similarity description field requests a natural sound description and invokes its existing text or combined search. Returning text never simulates a second keystroke.
