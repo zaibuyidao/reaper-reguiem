@@ -118,17 +118,4 @@ Result render(const Request& r,const std::string& endpoint,const std::string& bo
     result.file=std::move(file);
     return result;
 }
-std::vector<fs::path> history(const fs::path& dir){
-    std::vector<fs::path> files;
-    std::error_code ec;
-    if(dir.empty())return files;
-    for(fs::directory_iterator i(dir,ec),end;!ec && i!=end;i.increment(ec)){
-        auto path=i->path();
-        if(path.extension()==".mp3" && path.filename().u8string().find("EL-")==0 &&
-           fs::is_regular_file(i->symlink_status(ec)))files.push_back(path);
-    }
-    std::sort(files.begin(),files.end());
-    if(files.size()>50)files.erase(files.begin(),files.end()-50);
-    return files;
-}
 }

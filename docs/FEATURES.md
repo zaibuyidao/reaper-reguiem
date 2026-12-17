@@ -141,9 +141,15 @@ Open either window from **Requiem → AI** or the **Main** or **Media Explorer**
 
 Press **Enter** for a new line or **Ctrl+Enter** (**Cmd+Enter** on macOS) to generate. Generation sends the text to ElevenLabs and can use credits. **Stop** or **Esc** cancels the local request. A submitted job can still incur charges.
 
-Click the waveform to seek. Click Play or press **Space** outside the editor to preview. Use the arrows to compare versions or click the counter to choose from the last 50 files for that window. Drag the waveform into the arrangement or use the insert menu for the current track, a new track or a new take on each selected item. The save button exports a copy.
+Each window keeps its own local history, newest first. Three rows are visible by default. Scroll for older results or make the window taller to see more. Each window remembers its size.
 
-Generated MP3s stay in the REAPER resource folder under `Requiem/Data/Generated/Sound` and `Requiem/Data/Generated/Voice`. Projects can reference these files. Copy the media into the project before moving or deleting the originals.
+Click a row’s play button to preview it or click its waveform to seek. After selecting a row, use **Up** and **Down** to change versions and **Space** to play or pause. Drag a waveform into the arrangement or use the insert menu for the current track, a new track or a new take on each selected item. The save button exports a copy.
+
+- Set **AI settings → ElevenLabs → Save folder** by typing a path or browsing. **Default** restores `Requiem/ElevenLabs` under the REAPER resource folder. Effects go into `Sound Effects` and voiceovers into `Voice`.
+- To add the shared folder to Media Explorer’s native shortcuts, check **Add folder to Media Explorer shortcuts** and click **OK**. This preference is saved. While enabled, changing the output folder adds a shortcut for the new folder. Clearing the checkbox leaves existing shortcuts in Media Explorer.
+- Click the folder icon to show the selected file in Media Explorer. Right-click a row or click the version counter to browse the current output folder or refresh history.
+
+Changing the folder applies to future generations. History also reads previous locations and the legacy `Requiem/Data/Generated` folders. Existing files stay in place. Projects can reference these files, so copy the media into the project before moving or deleting the originals.
 
 ### Polish sound descriptions
 
@@ -155,7 +161,7 @@ In **Requiem → AI → AI settings...**, select **Auto-polish descriptions in A
 
 ### Translate search text on demand
 
-Open **Requiem → AI → AI settings...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test text provider** sends the word `rain` to the selected text provider. Select **OK** to save.
+Open **Requiem → AI → AI settings...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. Use the **Test connection** menu at the bottom left to choose the current text provider or ElevenLabs. The text test sends the word `rain`. The ElevenLabs test checks read access to the voice list. Select **OK** to save.
 
 For the main search box, enable REAPER’s option to update search only on Enter. Live search keeps its existing behavior. The shortcuts also work independently in the **Similarity** description field. English is recommended for the local CLAP model.
 

@@ -6,9 +6,11 @@
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 #endif
 #include "audio.hpp"
+#include "folders.hpp"
+#include "ai_scrollbar.hpp"
 #include "credentials.hpp"
 #include "settings.hpp"
-#include "input_icons.hpp"
+#include "ai_split_button.hpp"
 #include "silence.hpp"
 #include "preview_io.hpp"
 #include <chrono>
@@ -30,11 +32,12 @@ namespace {
 namespace ui=media::sound_search;
 namespace colors=ui::chips;
 enum Id { Input=1600,Grip,First,Choice,Custom,Loop,SpeedTitle,Speed,More,Generate,
-          RangeTitle,Range,Percent,Polish,Model,Refresh,Wave,Play,Time,Prev,History,Next,Save,Insert,Arrow };
+          RangeTitle,Range,Percent,Polish,Model,Refresh,Wave,Play,Time,Prev,History,Next,Save,Insert,Arrow,Folder };
 constexpr const char* targets[]={"Insert","New track","New take"};
 constexpr double lengths[]={0,0,1,3,5,10,20};
 constexpr int customDuration=int(std::size(lengths));
 constexpr int baseW=304,baseH=143,minW=284,minH=119;
+constexpr int rowUnits=32,defaultRows=3;
 enum class Job { idle,list,audio };
 #ifndef _WIN32
 void controls(HWND h,int){
@@ -48,7 +51,7 @@ void controls(HWND h,int){
     SWELL_MakeCheckBox("Auto-polish description",Polish,0,0,138,14,BS_AUTOCHECKBOX);
     if(!SWELL_MakeControl("",Range,"REAPERhfader",0,0,0,80,16,0))
         SWELL_MakeControl("",Range,"msctls_trackbar32",0,0,0,80,16,0);
-    for(int id:{More,Generate,Refresh,Play,Prev,History,Next,Save,Insert,Arrow})
+    for(int id:{More,Generate,Refresh,Play,Prev,History,Next,Save,Folder})
         SWELL_MakeButton(0,"",id,0,0,55,16,0);
 }
 #endif
@@ -94,9 +97,14 @@ int popup(HWND parent,HWND anchor,const std::vector<std::string>& titles,int cur
         InsertMenu(menu,i,MF_BYPOSITION|flags,i+1,titles[i].c_str());
 #endif
     }
-    RECT r{};GetWindowRect(anchor,&r);
-    int id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTALIGN|TPM_BOTTOMALIGN|TPM_NONOTIFY,
-                          r.right,r.top-3,0,parent,nullptr);
+    POINT pt{};
+    int flags=TPM_RETURNCMD|TPM_NONOTIFY;
+    if(anchor){
+        RECT r{};GetWindowRect(anchor,&r);
+        pt={r.right,r.top-3};
+        flags|=TPM_RIGHTALIGN|TPM_BOTTOMALIGN;
+    }else GetCursorPos(&pt);
+    int id=TrackPopupMenu(menu,flags,pt.x,pt.y,0,parent,nullptr);
     DestroyMenu(menu);
     return id-1;
 }
@@ -107,11 +115,18 @@ struct Panel {
     int unitW{},unitH{},frameW{},frameH{},inputHeight{},destination{},index{-1};
     int startX{},startY{},oldHeight{};
     unsigned revision{};
-    bool expanded{},ready{},menuOpen{},wasPlaying{};
+    bool expanded{},ready{},menuOpen{},insertMenu{},wasPlaying{};
     Audio audio;
     std::string message,pending,voiceId;
     std::vector<eleven::Voice> voices;
     std::vector<fs::path> files;
+    // Paths are chronological on disk. Row zero is the newest entry.
+    ui::ScrollBar scroll;
+    int first{},page{1},pitch{},notice{};
+    std::vector<std::wstring> visible;
+    unsigned folderVersion{};
+    bool rescan{};
+    std::future<std::vector<fs::path>> scanner;
     Job job{};
     std::future<eleven::Result> worker;
     std::atomic_bool cancelled{false};
@@ -125,12 +140,18 @@ struct Panel {
     void select(int id,int i){SendMessage(item(id),CB_SETCURSEL,i,0);}
     void show(int id,bool on){ShowWindow(item(id),on?SW_SHOWNA:SW_HIDE);}
     void invalidate(int id){InvalidateRect(item(id),nullptr,FALSE);}
-    void status(std::string s){message=std::move(s);invalidate(Wave);}
+    void status(std::string s){message=std::move(s);viewport(first);}
     std::string name()const{return std::string("AI")+module.name+"Generation";}
-    fs::path directory()const{
-        auto root=api<const char*(*)()>("GetResourcePath");
-        if(!root || !root())return {};
-        return fs::u8path(root())/"Requiem"/"Data"/"Generated"/module.name;
+    fs::path directory()const{return library().directory(voice());}
+    void scan();
+    void pollHistory();
+    void viewport(int top);
+    int fileAt(int y)const;
+    void historyMenu(bool context);
+    int waveLeft()const{return dx(75);}
+    int waveRight(int width)const{return width-dx(37);}
+    void updatePercent(){
+        label(Percent,std::to_string(SendMessage(item(Range),TBM_GETPOS,0,0))+"%");
     }
     void setup(HWND);
     void place();
@@ -184,21 +205,38 @@ void Panel::layout(){
     at(First,8,row+dy(3),voice()?22:31,12);
     at(Choice,voice()?31:40,row+dy(1),voice()?70:62,14);
     at(Custom,104,row+dy(1),29,14);
-    at(Loop,custom?137:109,row+dy(1),35,14);
+    auto check=[&](int id,int x,int y,int width){
+        // REAPER draws the Win32 focus rectangle at the checkbox's full height.
+#ifdef _WIN32
+        int height=dy(9);
+#else
+        int height=dy(11);
+#endif
+        move(id,x,y+(dy(16)-height+1)/2,width,height);
+    };
+    check(Loop,dx(custom?137:109),row,dx(35));
     at(SpeedTitle,105,row+dy(3),23,12);at(Speed,130,row+dy(1),40,14);
     at(More,174,row,36);move(Generate,right-dx(65),row,dx(65),dy(16));
     for(int id:{RangeTitle,Range,Percent})show(id,expanded);
     show(Polish,expanded && !voice());show(Model,expanded && voice());show(Refresh,expanded && voice());
-    at(RangeTitle,8,extra+dy(3),36,12);at(Range,44,extra,60);at(Percent,106,extra+dy(3),20,12);
-    at(Polish,133,extra+dy(1),135,14);
-    at(Model,129,extra+dy(1),77,14);move(Refresh,right-dx(65),extra,dx(65),dy(16));
+    int option=right-dx(voice()?147:110);
+    int percent=option-dx(24);
+    at(RangeTitle,8,extra+dy(3),36,12);
+    move(Range,dx(44),extra+dy(2),percent-dx(48),dy(12));
+    move(Percent,percent,extra+dy(3),dx(22),dy(12));
+    check(Polish,option,extra,right-option);
+    move(Model,option,extra+dy(1),dx(77),dy(14));move(Refresh,right-dx(65),extra,dx(65),dy(16));
     int top=extra+dy(expanded?22:0);
     move(Wave,left,top,right-left,std::max(dy(21),footer-dy(5)-top));
-    at(Play,8,footer,17);at(Time,28,footer+dy(3),68,12);
-    at(Prev,96,footer,15);at(History,112,footer,39);at(Next,152,footer,15);
-    move(Save,right-dx(107),footer,dx(28),dy(16));
-    move(Insert,right-dx(74),footer,dx(57),dy(16));
-    move(Arrow,right-dx(17),footer,dx(17),dy(16));
+    viewport(first);
+    at(Play,8,footer,16);at(Time,25,footer+dy(3),60,12);
+    at(Prev,86,footer,12);at(History,98,footer,46);at(Next,144,footer,12);
+    // Compute the shared edge once so fractional dialog units cannot leave a gap.
+    int join=right-dx(19),start=join-dx(41);
+    move(Folder,start-dx(45),footer,dx(21),dy(16));
+    move(Save,start-dx(24),footer,dx(21),dy(16));
+    move(Insert,start,footer,join-start,dy(16));
+    move(Arrow,join,footer,right-join,dy(16));
 #ifdef _WIN32
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 #else
@@ -235,11 +273,13 @@ void Panel::place(){
 #else
     SWELL_GetViewPort(&work,&bounds,true);
 #endif
-    int width=baseW,height=baseH;
+    int width=baseW,height=94+defaultRows*rowUnits;
     auto read=api<const char*(*)(const char*,const char*)>("GetExtState");
     int input=35;
     if(auto value=read?read("Requiem",name().c_str()):nullptr){
-        std::istringstream data(value);
+        std::string saved=value;
+        bool listLayout=saved.compare(0,3,"v2 ")==0;
+        std::istringstream data(listLayout?saved.substr(3):saved);
         int range{},selected{},speed{},model{},loop{},dest{},open{},w{},h{},in{};
         if(data>>w>>h>>in>>dest>>open>>range>>selected>>speed>>model>>loop){
             width=std::clamp(w,minW,2000);
@@ -255,6 +295,8 @@ void Panel::place(){
             std::string duration;
             if(data>>duration && duration.size()<=6)label(Custom,duration);
             data>>voiceId;
+            // Upgrade the old single-preview dimensions once, retaining all controls.
+            if(!listLayout)height=std::max(height,59+input+defaultRows*rowUnits+(expanded?22:0));
         }
     }
     inputHeight=dy(input);
@@ -280,7 +322,7 @@ void Panel::remember(){
     int i=selection(Choice);
     if(voice() && i>=0 && i<int(voices.size()))voiceId=voices[i].id;
     std::ostringstream s;
-    s<<(r.right*baseW+unitW/2)/unitW<<' '<<(r.bottom*baseH+unitH/2)/unitH<<' '
+    s<<"v2 "<<(r.right*baseW+unitW/2)/unitW<<' '<<(r.bottom*baseH+unitH/2)/unitH<<' '
      <<(inputHeight*baseH+unitH/2)/unitH<<' '<<destination<<' '<<expanded<<' '
      <<SendMessage(item(Range),TBM_GETPOS,0,0)<<' '<<i<<' '<<selection(Speed)<<' '<<selection(Model)
      <<' '<<(IsDlgButtonChecked(window,Loop)==BST_CHECKED)<<' '<<duration<<' '<<voiceId;
@@ -297,22 +339,33 @@ void Panel::setup(HWND h){
     frameW=std::max(0,int(r.right-r.left)-unitW);
     frameH=std::max(0,int(r.bottom-r.top)-unitH);
 #ifdef _WIN32
+    // Use the same themed fader as the Similarity panel. A missing host class
+    // must not prevent the dialog itself from being created.
+    constexpr DWORD sliderStyle=WS_CHILD|WS_CLIPSIBLINGS|WS_TABSTOP;
+    HWND fader=CreateWindowExW(0,L"REAPERhfader",L"",sliderStyle,0,0,120,24,h,
+                               HMENU(INT_PTR(Range)),nullptr,nullptr);
+    if(!fader)fader=CreateWindowExW(0,TRACKBAR_CLASSW,L"",sliderStyle|TBS_NOTICKS,0,0,120,24,h,
+                                    HMENU(INT_PTR(Range)),nullptr,nullptr);
+    if(fader)SetWindowPos(fader,item(Generate),0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
     for(int id:{Grip,Wave})SetWindowSubclass(item(id),childProc,1,DWORD_PTR(this));
     SendMessage(item(Input),EM_SETLIMITTEXT,16000,0);
     SendMessage(item(Custom),EM_SETLIMITTEXT,6,0);
     SendMessage(item(Choice),CB_SETDROPPEDWIDTH,dx(voice()?160:95),0);
 #else
     SetWindowLong(h,GWL_USERDATA,LONG_PTR(this));
-    for(int id:{Grip,Wave}){
+    for(int id:{Grip,Wave,Insert,Arrow}){
         auto child=SWELL_CreateDialog(nullptr,nullptr,h,(DLGPROC)childProc,0);
         SetWindowLong(child,GWL_ID,id);ShowWindow(child,SW_SHOWNA);
     }
 #endif
+    scroll.attach(item(Wave));
+    label(Folder,"Open");
     label(First,voice()?"Voice":"Duration");label(Custom,"5.0");
     label(SpeedTitle,"Speed");label(RangeTitle,voice()?"Stability":"Influence");
     label(Refresh,"Refresh voices");
     label(Prev,"<");label(Next,">");label(Save,"Save");label(Arrow,"v");
     SendMessage(item(Range),TBM_SETRANGE,TRUE,MAKELONG(0,100));
+    SendMessage(item(Range),TBM_SETTIC,0,50);
     SendMessage(item(Range),TBM_SETPOS,TRUE,voice()?50:30);
     CheckDlgButton(h,Polish,!voice() && translate::polishDescriptions()?BST_CHECKED:BST_UNCHECKED);
     for(auto s:{"0.70x","0.80x","0.90x","1.00x","1.10x","1.20x"})add(item(Speed),s);
@@ -325,21 +378,77 @@ void Panel::setup(HWND h){
     destination=0;
     message.clear();voices.clear();voiceId.clear();
     audio.init();
-    files=eleven::history(directory());
+    files.clear();first=0;
     index=-1;
     place();
     label(More,expanded?"Less":"More");
-    label(Percent,std::to_string(SendMessage(item(Range),TBM_GETPOS,0,0))+"%");
+    updatePercent();
     theme(true);
-    choose(int(files.size())-1);
+    refresh();
+    scan();
     SetTimer(h,1,40,nullptr);
     SetTimer(h,2,700,nullptr);
     if(voice())start(Job::list);
 }
+void Panel::scan(){
+    folderVersion=folderRevision();
+    if(scanner.valid()){rescan=true;return;}
+    rescan=false;
+    try{
+        scanner=std::async(std::launch::async,[store=library(),isVoice=voice()]{
+            return store.files(isVoice);
+        });
+    }catch(...){status("Cannot read generation history.");}
+}
+void Panel::pollHistory(){
+    if(folderVersion!=folderRevision())scan();
+    if(!scanner.valid() || scanner.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    std::vector<fs::path> found;
+    try{found=scanner.get();}catch(...){status("Cannot read generation history.");return;}
+    if(rescan){scan();return;}
+    files=std::move(found);
+    auto pos=std::find(files.begin(),files.end(),audio.file);
+    if(pos!=files.end())index=int(pos-files.begin());
+    else{
+        index=int(files.size())-1;
+        if(!audio.load(index<0?fs::path{}:files[index]) && index>=0)
+            message="Cannot open this version in REAPER.";
+        first=0;
+    }
+    viewport(first);
+    refresh();
+}
+void Panel::viewport(int top){
+    if(!ready)return;
+    RECT r{};GetClientRect(item(Wave),&r);
+    int height=std::max(1,int(r.bottom));
+    notice=!message.empty() && !files.empty()?std::min(dy(14),height/2):0;
+    int count=int(files.size());
+    int rowHeight=std::max(1,(unitH*rowUnits+baseH/2)/baseH);
+    page=std::max(1,(height+2)/rowHeight);
+    pitch=std::max(1,(height-notice)/page);
+    first=std::clamp(top,0,std::max(0,count-page));
+    scroll.sync(count,page,first);
+    visible.clear();
+    for(int i=0;i<page && first+i<count;++i)
+        visible.push_back(audition::decode(files[count-1-first-i].u8string().c_str()));
+    audio.peaks.setVisible(visible);
+    invalidate(Wave);
+}
+int Panel::fileAt(int y)const{
+    if(y<notice || !pitch)return -1;
+    int row=(y-notice)/pitch;
+    if(row>=int(visible.size()))return -1;
+    return int(files.size())-1-first-row;
+}
 void Panel::choose(int i){
-    if(i>=int(files.size()) || i<0){refresh();return;}
+    if(i>=int(files.size()) || i<0)return;
     index=i;
-    status(audio.load(files[i])?"":"Cannot open this version in REAPER.");
+    if(job==Job::idle)message.clear();
+    if(audio.file!=files[i] && !audio.load(files[i]))message="Cannot open this version in REAPER.";
+    viewport(first);
+    int row=int(files.size())-1-index;
+    if(row<first || row>=first+page)viewport(row<first?row:row-page+1);
     refresh();
 }
 void Panel::refresh(){
@@ -350,11 +459,12 @@ void Panel::refresh(){
     label(Insert,targets[destination]);
     label(Time,formatTime(audio.position)+" / "+formatTime(audio.seconds));
     for(int id:{Play,Save,Insert})EnableWindow(item(id),available);
-    EnableWindow(item(History),!files.empty());
+    EnableWindow(item(History),TRUE);
     EnableWindow(item(Prev),index>0);
     EnableWindow(item(Next),index+1<int(files.size()));
     EnableWindow(item(Refresh),job==Job::idle);
     if(voice())EnableWindow(item(Choice),!voices.empty() && job!=Job::list);
+    invalidate(Insert);
     wasPlaying=audio.playing;
     invalidate(Wave);
 }
@@ -454,7 +564,7 @@ void Panel::poll(){
         if(!result.polished.empty() && unchanged)label(Input,result.polished);
         if(!result.file.empty()){
             files.push_back(std::move(result.file));
-            if(files.size()>50)files.erase(files.begin());
+            if(scanner.valid())rescan=true;
             choose(int(files.size())-1);
             if(GetForegroundWindow()==window && unchanged &&
                (GetFocus()==item(Generate) || GetFocus()==item(Input)))SetFocus(item(Play));
@@ -462,6 +572,28 @@ void Panel::poll(){
         pending.clear();
     }
     refresh();
+}
+void Panel::historyMenu(bool context){
+    std::vector<std::string> rows{"Open output folder in Media Explorer","Refresh history"};
+    auto selected=audio.file;
+    if(!selected.empty()){
+        rows.push_back("Show selected file in Media Explorer");
+        rows.push_back("Copy file path");
+        rows.push_back("Save as...");
+        rows.push_back(targets[destination]);
+    }
+    menuOpen=true;
+    int choice=popup(window,context?nullptr:item(History),rows,-1);
+    menuOpen=false;
+    if(!window || choice<0)return;
+    if(choice==0){if(auto error=browse(directory(),true))status(error);}
+    else if(choice==1)scan();
+    else if(selected==audio.file){
+        if(choice==2)action(Folder);
+        else if(choice==3)ui::copyText(window,selected.u8string());
+        else if(choice==4)action(Save);
+        else if(choice==5)action(Insert);
+    }
 }
 void Panel::action(int id){
     if(id==Generate){if(job!=Job::idle)cancel();else start(Job::audio);}
@@ -474,16 +606,22 @@ void Panel::action(int id){
         else if(!audio.play())status("Could not start REAPER preview.");
         refresh();
     }else if(id==Prev || id==Next)choose(index+(id==Next?1:-1));
-    else if(id==Arrow || id==History){
-        std::vector<std::string> rows;
-        if(id==Arrow)rows={"Insert on current track","Insert on new track","Add as take to selected items"};
-        else for(auto& file:files)rows.push_back(file.stem().u8string());
-        menuOpen=true;
-        int i=popup(window,item(id),rows,id==Arrow?destination:index);
-        menuOpen=false;
-        if(!window || i<0)return;
-        if(id==Arrow && i<3){destination=i;refresh();}
-        else if(id==History)choose(i);
+    else if(id==History)historyMenu(false);
+    else if(id==Folder){
+        audio.pause();
+        if(auto error=audio.file.empty()?browse(directory(),true):browse(audio.file,false))status(error);
+        refresh();
+    }else if(id==Arrow){
+        menuOpen=insertMenu=true;
+        invalidate(Arrow);
+#ifdef _WIN32
+        UpdateWindow(item(Arrow));
+#endif
+        int i=popup(window,item(id),{"Insert on current track","Insert on new track",
+                    "Add as take to selected items"},destination);
+        menuOpen=insertMenu=false;
+        if(window)invalidate(Arrow);
+        if(window && i>=0 && i<3){destination=i;refresh();}
     }else if(id==Insert || id==Save){
         auto error=id==Insert?audio.insert(destination):audio.save(window);
         if(window && job==Job::idle)status(error?error:"");
@@ -494,12 +632,30 @@ void fill(HDC dc,RECT r,int color){
     auto brush=CreateSolidBrush(color);
     FillRect(dc,&r,brush);DeleteObject(brush);
 }
+std::string stamp(const fs::path& path){
+    auto s=path.stem().u8string();
+    if(s.size()<18 || s[11]!='-')return s;
+    return s.substr(7,2)+"/"+s.substr(9,2)+"  "+s.substr(12,2)+":"+s.substr(14,2)+":"+s.substr(16,2);
+}
+void caption(HDC dc,const std::string& text,RECT rect,int ink,int align){
+    SetTextColor(dc,ink);
+    int flags=align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
+#ifdef _WIN32
+    DrawTextW(dc,audition::decode(text.c_str()).c_str(),-1,&rect,flags);
+#else
+    DrawText(dc,text.c_str(),-1,&rect,flags);
+#endif
+}
 void Panel::paint(HDC dc,RECT r){
     int w=r.right,h=r.bottom,bg=colors::background(),ink=colors::foreground();
     if(w<1 || h<1)return;
     int paper=colors::mix(bg,colors::dark()?RGB(0,0,0):RGB(255,255,255),colors::dark()?23:68);
     fill(dc,r,paper);
-    if(!message.empty() || audio.file.empty()){
+    SetBkMode(dc,TRANSPARENT);
+#ifdef _WIN32
+    auto font=SelectObject(dc,HFONT(SendMessage(window,WM_GETFONT,0,0)));
+#endif
+    if(!message.empty() || files.empty()){
         std::string hint=message;
         if(hint.empty()){
 #ifdef __APPLE__
@@ -509,39 +665,49 @@ void Panel::paint(HDC dc,RECT r){
 #endif
             hint+="  ·  Uses ElevenLabs credits";
         }
-        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,colors::mix(ink,paper,15));
-        r.left+=dx(3);r.right-=dx(3);
-#ifdef _WIN32
-        SelectObject(dc,HFONT(SendMessage(window,WM_GETFONT,0,0)));
-        DrawTextW(dc,audition::decode(hint.c_str()).c_str(),-1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
-#else
-        DrawText(dc,hint.c_str(),-1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
-#endif
-        return;
+        caption(dc,hint,{dx(3),0,w-dx(3),notice?notice:h},colors::mix(ink,paper,15),DT_CENTER);
     }
-    int mid=h/2;
-    int pos=int(std::clamp(audio.position/audio.seconds,0.,1.)*(w-1));
-    int grid=colors::mix(paper,ink,10);
-    int divisions=std::clamp(int(std::round(audio.seconds)),3,10);
-    for(int i=1;i<divisions*5;++i){
-        int x=w*i/(divisions*5);
-        fill(dc,{x,0,x+1,i%5?dy(2):h},grid);
-    }
-    fill(dc,{0,mid,w,mid+1},colors::mix(paper,ink,24));
-    if(auto wave=audio.peaks.find(audio.decoded)){
-        int shade=colors::mix(colors::button(),ink,45);
-        for(int part=0;part<2;++part){
-            auto brush=CreateSolidBrush(part?colors::mix(shade,paper,17):colors::mix(shade,ink,27));
-            for(int x=part?pos:0;x<(part?w:pos);++x){
-                auto peak=requiem::peakRange(*wave,x,w);
-                RECT bar{x,mid-int(peak.high*mid),x+1,mid-int(peak.low*mid)+1};
-                FillRect(dc,&bar,brush);
+    int left=waveLeft(),width=waveRight(w)-left;
+    static ToolbarIcon icons[3];
+    for(int i=0;i<int(visible.size()) && width>1;++i){
+        int top=notice+i*pitch,bottom=top+pitch,mid=(top+bottom)/2;
+        int file=int(files.size())-1-first-i;
+        bool selected=file==index,playing=selected && audio.playing;
+        int face=selected?colors::mix(paper,colors::button(),38):paper;
+        int color=selected?ink:colors::mix(ink,paper,25);
+        fill(dc,{0,top,w,bottom},face);
+        if(i)fill(dc,{0,top,w,top+1},colors::mix(paper,ink,12));
+        if(selected)fill(dc,{0,top,dx(2),bottom},colors::accent());
+        int side=std::min(dx(11),pitch-2);
+        icons[playing?2:selected?1:0].draw(dc,{dx(2),top,dx(19),bottom},side,color,face,[playing](double x,double y){
+            if(playing)return y>3 && y<17 && std::abs(std::abs(x-10)-4)<1.9;
+            return x>4 && x<18 && std::abs(y-10)<(18-x)*.55;
+        });
+        caption(dc,stamp(files[file]),{dx(19),top,left-dx(3),bottom},color,DT_LEFT);
+        auto wave=audio.peaks.find(visible[i]);
+        auto duration=selected?audio.seconds:wave?wave->seconds:0.;
+        caption(dc,duration>0?formatTime(duration):"…",{left+width,top,w-dx(5),bottom},color,DT_RIGHT);
+        int pos=selected && audio.seconds>0?int(std::clamp(audio.position/audio.seconds,0.,1.)*(width-1)):0;
+        fill(dc,{left,mid,left+width,mid+1},colors::mix(face,color,24));
+        if(wave){
+            int scale=std::max(1,(pitch-dy(6))/2);
+            int shade=colors::mix(face,ink,selected?70:52);
+            for(int part=0;part<2;++part){
+                if(!part && !pos)continue;
+                auto brush=CreateSolidBrush(part?shade:ink);
+                for(int x=part?pos:0;x<(part?width:pos);++x){
+                    auto peak=requiem::peakRange(*wave,x,width);
+                    RECT bar{left+x,mid-int(peak.high*scale),left+x+1,mid-int(peak.low*scale)+1};
+                    FillRect(dc,&bar,brush);
+                }
+                DeleteObject(brush);
             }
-            DeleteObject(brush);
         }
+        if(selected)fill(dc,{left+pos,top+dy(3),left+pos+1,bottom-dy(3)},ink);
     }
-    fill(dc,{pos,0,pos+1,h},ink);
-    for(int i=0;i<4;++i)fill(dc,{pos-3+i,i,pos+4-i,i+1},ink);
+#ifdef _WIN32
+    if(font)SelectObject(dc,font);
+#endif
 }
 #ifdef _WIN32
 void Panel::drawButton(HDC dc,RECT r,int id,bool pressed,bool focus){
@@ -550,7 +716,13 @@ void Panel::drawButton(HDC dc,RECT r,int id,bool pressed,bool focus){
     SelectObject(dc,HFONT(SendMessage(window,WM_GETFONT,0,0)));
     SetBkMode(dc,TRANSPARENT);
     fill(dc,r,bg);
-    if(id==Insert || id==Arrow || id==Generate){
+    if(id==Insert || id==Arrow){
+        ui::drawSplitButton(dc,r,targets[destination],true,insertMenu,id==Arrow,!IsWindowEnabled(item(id)),pressed);
+        if(focus && !insertMenu){InflateRect(&r,-3,-3);DrawFocusRect(dc,&r);}
+        RestoreDC(dc,saved);
+        return;
+    }
+    if(id==Generate){
         face=colors::button();ink=colors::buttonText();
         if(pressed)face=colors::mix(face,ink,14);
         auto brush=CreateSolidBrush(face);
@@ -558,22 +730,17 @@ void Panel::drawButton(HDC dc,RECT r,int id,bool pressed,bool focus){
         auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
         RoundRect(dc,r.left,r.top,r.right+1,r.bottom+1,dx(5),dx(5));
         SelectObject(dc,pen);SelectObject(dc,old);DeleteObject(brush);
-        if(id==Insert)fill(dc,{r.right-dx(4),0,r.right,r.bottom},face);
-        if(id==Arrow){
-            fill(dc,{0,0,dx(4),r.bottom},face);
-            fill(dc,{0,r.bottom/4,1,r.bottom*3/4},colors::mix(face,ink,50));
-        }
     }else if(pressed)fill(dc,r,face=colors::mix(bg,ink,12));
     if(!IsWindowEnabled(item(id)))ink=colors::mix(face,ink,44);
-    if(id==Arrow || id==More){
+    if(id==More){
         RECT a=r;
-        if(id==More)a.left=a.right-dx(13);
-        ui::icons::draw(dc,a,id==More && expanded?ui::icons::up:ui::icons::down,ink,face);
-        if(id==More)r.right=a.left;
+        a.left=a.right-dx(13);
+        ui::icons::draw(dc,a,expanded?ui::icons::up:ui::icons::down,ink,face);
+        r.right=a.left;
     }
-    if(id==Play || id==Prev || id==Next || id==Save){
-        static ToolbarIcon icons[5];
-        int glyph=id==Play?(audio.playing?1:0):id==Prev?2:id==Next?3:4;
+    if(id==Play || id==Prev || id==Next || id==Save || id==Folder){
+        static ToolbarIcon icons[6];
+        int glyph=id==Play?(audio.playing?1:0):id==Prev?2:id==Next?3:id==Folder?5:4;
         icons[glyph].draw(dc,r,std::min(dx(10),dy(10)),ink,face,[glyph](double x,double y){
             if(glyph==0)return x>4 && x<18 && std::abs(y-10)<(18-x)*.55;
             if(glyph==1)return y>3 && y<17 && std::abs(std::abs(x-10)-4)<1.9;
@@ -581,12 +748,17 @@ void Panel::drawButton(HDC dc,RECT r,int id,bool pressed,bool focus){
                 if(glyph==3)x=20-x;
                 return std::abs(y-10)<6 && std::abs(x-6-std::abs(y-10))<1.2;
             }
+            if(glyph==5){
+                if(x<1 || x>19 || y<3 || y>17)return false;
+                if(y<6)return x<=7+y-3 && (x<2.6 || y<4.6 || x>5+y-3);
+                return x<2.6 || x>17.4 || y<7.6 || y>15.4;
+            }
             if(x<2 || x>18 || y<2 || y>18 || x-y>12)return false;
             return x<3.6 || x>16.4 || y<3.6 || y>16.4 ||
                 (x>5 && x<15 && ((y<8 && (x>13.5 || y>6.5)) ||
                 (y>10 && (x<6.5 || x>13.5 || y<11.5))));
         });
-    }else if(id!=Arrow){
+    }else{
         wchar_t buf[64]{};GetWindowTextW(item(id),buf,64);
         SetTextColor(dc,ink);
         DrawTextW(dc,buf,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
@@ -599,6 +771,74 @@ LRESULT Panel::mouse(HWND h,UINT msg,WPARAM w,LPARAM l){
     bool grip=h==item(Grip);
     int x=short(LOWORD(l)),y=short(HIWORD(l));
     POINT pt{x,y};
+#ifndef _WIN32
+    int id=int(GetWindowLong(h,GWL_ID));
+    if(id==Insert || id==Arrow){
+        RECT r{};GetClientRect(h,&r);
+        switch(msg){
+            case WM_ERASEBKGND:return 1;
+            case WM_PAINT:{
+                PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);
+                if(dc){
+                    fill(dc,r,colors::background());
+                    ui::drawSplitButton(dc,r,targets[destination],true,insertMenu,id==Arrow,
+                                        !IsWindowEnabled(h),GetCapture()==h);
+                }
+                EndPaint(h,&ps);
+                return 0;
+            }
+            case WM_LBUTTONDOWN:SetCapture(h);invalidate(id);return 0;
+            case WM_LBUTTONUP:
+                if(GetCapture()==h){
+                    ReleaseCapture();
+                    if(x>=0 && y>=0 && x<r.right && y<r.bottom)action(id);
+                }
+                return 0;
+            case WM_CAPTURECHANGED:invalidate(id);return 0;
+            case WM_DESTROY:if(GetCapture()==h)ReleaseCapture();break;
+        }
+        return DefWindowProc(h,msg,w,l);
+    }
+#endif
+    if(!grip){
+#ifdef _WIN32
+        if(msg==WM_NCHITTEST || msg==WM_NCLBUTTONDOWN)return DefWindowProcW(h,msg,w,l);
+        if(msg==WM_PRINTCLIENT){
+            RECT r{};GetClientRect(h,&r);paint(HDC(w),r);return 0;
+        }
+#endif
+        if(msg==WM_MOUSEWHEEL){
+            int delta=short(HIWORD(w));
+            if(delta)viewport(first+(delta>0?-1:1));
+            return 0;
+        }
+        if(msg==WM_VSCROLL){
+            int top=first;
+            switch(LOWORD(w)){
+                case SB_LINEUP:--top;break;
+                case SB_LINEDOWN:++top;break;
+                case SB_PAGEUP:top-=page;break;
+                case SB_PAGEDOWN:top+=page;break;
+                case SB_TOP:top=0;break;
+                case SB_BOTTOM:top=int(files.size());break;
+                case SB_THUMBTRACK:case SB_THUMBPOSITION:{
+                    top=HIWORD(w);
+#ifdef _WIN32
+                    SCROLLINFO si{sizeof(si),SIF_TRACKPOS};
+                    if(GetScrollInfo(h,SB_VERT,&si))top=si.nTrackPos;
+#endif
+                    break;
+                }
+            }
+            viewport(top);
+            return 0;
+        }
+        if(msg==WM_RBUTTONUP){
+            int i=fileAt(y);
+            if(i>=0)choose(i);
+            historyMenu(true);return 0;
+        }
+    }
     switch(msg){
         case WM_ERASEBKGND:return 1;
         case WM_PAINT:{
@@ -606,17 +846,43 @@ LRESULT Panel::mouse(HWND h,UINT msg,WPARAM w,LPARAM l){
             RECT r{};GetClientRect(h,&r);
             if(dc){
                 if(grip)fill(dc,r,colors::background());
-                else paint(dc,r);
+                else{
+#ifdef _WIN32
+                    auto buffer=CreateCompatibleDC(dc);
+                    auto bitmap=CreateCompatibleBitmap(dc,r.right,r.bottom);
+                    auto old=buffer && bitmap?SelectObject(buffer,bitmap):nullptr;
+                    if(old){
+                        paint(buffer,r);
+                        BitBlt(dc,0,0,r.right,r.bottom,buffer,0,0,SRCCOPY);
+                        SelectObject(buffer,old);
+                    }else paint(dc,r);
+                    if(bitmap)DeleteObject(bitmap);
+                    if(buffer)DeleteDC(buffer);
+#else
+                    paint(dc,r);
+#endif
+                }
             }
             EndPaint(h,&ps);return 0;
         }
-        case WM_SETCURSOR:SetCursor(LoadCursor(nullptr,grip?IDC_SIZENS:IDC_HAND));return TRUE;
+        case WM_SETCURSOR:
+#ifdef _WIN32
+            if(LOWORD(l)!=HTCLIENT)break;
+#endif
+            SetCursor(LoadCursor(nullptr,grip?IDC_SIZENS:IDC_HAND));return TRUE;
         case WM_LBUTTONDBLCLK:
             if(grip){inputHeight=dy(18);layout();}
-            else if(!audio.file.empty())action(Play);
+            else if(fileAt(y)>=0 && x>=dx(19)){choose(fileAt(y));action(Play);}
             return 0;
         case WM_LBUTTONDOWN:
-            if(!grip && audio.file.empty())return 0;
+            if(!grip){
+                int i=fileAt(y);
+                if(i<0)return 0;
+                choose(i);
+                if(audio.file.empty())return 0;
+                SetFocus(item(Play));
+                if(x<dx(19)){action(Play);return 0;}
+            }
             ClientToScreen(h,&pt);startX=pt.x;startY=pt.y;
             if(grip){RECT r{};GetClientRect(item(Input),&r);oldHeight=r.bottom;}
             SetCapture(h);return 0;
@@ -641,8 +907,8 @@ LRESULT Panel::mouse(HWND h,UINT msg,WPARAM w,LPARAM l){
                 ReleaseCapture();
                 if(!grip){
                     RECT r{};GetClientRect(h,&r);
-                    if(job==Job::idle)status("");
-                    audio.seek(double(x)/std::max(1,int(r.right)));
+                    if(x>=waveLeft() && x<=waveRight(r.right))
+                        audio.seek(double(x-waveLeft())/std::max(1,waveRight(r.right)-waveLeft()));
                     SetFocus(item(Play));refresh();
                 }
             }
@@ -682,7 +948,7 @@ INT_PTR Panel::event(UINT msg,WPARAM w,LPARAM l){
             return INT_PTR(GetStockObject(DC_BRUSH));
         }
         case WM_DRAWITEM:
-            if(l && w>=More && w<=Arrow){
+            if(l && w>=More && w<=Folder){
                 auto b=reinterpret_cast<DRAWITEMSTRUCT*>(l);
                 drawButton(b->hDC,b->rcItem,int(w),(b->itemState&ODS_SELECTED)!=0,
                            (b->itemState&ODS_FOCUS) && !(b->itemState&ODS_NOFOCUSRECT));
@@ -692,6 +958,8 @@ INT_PTR Panel::event(UINT msg,WPARAM w,LPARAM l){
 #endif
         case WM_TIMER:
             if(w==1){
+                if(menuOpen || GetCapture()==item(Wave))return TRUE;
+                pollHistory();
                 poll();
                 if(audio.tick()){
                     invalidate(Wave);
@@ -699,14 +967,21 @@ INT_PTR Panel::event(UINT msg,WPARAM w,LPARAM l){
                 }
                 if(wasPlaying!=audio.playing)refresh();
             }else if(w==2)theme(false);
-            else if(w==3){KillTimer(window,3);layout();}
+#ifdef _WIN32
+            else if(w==3){
+                KillTimer(window,3);
+                SetWindowTheme(item(Wave),colors::dark()?L"DarkMode_Explorer":L"Explorer",nullptr);
+                layout();
+            }
+#endif
             return TRUE;
         case WM_HSCROLL:
-            label(Percent,std::to_string(SendMessage(item(Range),TBM_GETPOS,0,0))+"%");
+            updatePercent();
             return TRUE;
         case WM_COMMAND:{
             int id=LOWORD(w);
             if(id==IDCANCEL){DestroyWindow(window);return TRUE;}
+            if(id==Range){updatePercent();return TRUE;}
             if(id==Choice && HIWORD(w)==CBN_SELCHANGE){layout();return TRUE;}
             if(HIWORD(w)!=0 || id==IDOK)return FALSE;
             action(id);
@@ -719,6 +994,8 @@ INT_PTR Panel::event(UINT msg,WPARAM w,LPARAM l){
             ready=false;
             cancelled=true;job=Job::idle;pending.clear();
             ui::topmostButton(window,false);
+            scroll.detach();
+            visible.clear();files.clear();
             audio.shutdown();
             window=nullptr;
             return TRUE;
@@ -779,13 +1056,27 @@ template<const eleven::Module& M> int Tool<M>::key(MSG* msg,HWND focus){
         return -1;
 #endif
     }
+    if((id==Play || id==Prev || id==Next || id==History) && !p.files.empty()){
+        bool navigate=true;
+        int i=p.index;
+        switch(key){
+            case VK_UP:++i;break;
+            case VK_DOWN:--i;break;
+            case VK_PRIOR:i+=p.page;break;
+            case VK_NEXT:i-=p.page;break;
+            case VK_HOME:i=int(p.files.size())-1;break;
+            case VK_END:i=0;break;
+            default:navigate=false;break;
+        }
+        if(navigate){p.choose(std::clamp(i,0,int(p.files.size())-1));return 1;}
+    }
     if(key==VK_SPACE && id!=Loop && id!=Polish){
 #ifdef _WIN32
         if(msg->lParam&(1<<30))return 1;
 #endif
         p.action(Play);return 1;
     }
-    if(key==VK_RETURN && (id==More || id==Generate || id==Refresh || (id>=Play && id<=Arrow))){
+    if(key==VK_RETURN && (id==More || id==Generate || id==Refresh || (id>=Play && id<=Folder))){
 #ifdef _WIN32
         if(msg->lParam&(1<<30))return 1;
 #endif
@@ -801,6 +1092,7 @@ template<const eleven::Module& M> void Tool<M>::stop(){
     close();
     auto& p=panel<M>();
     p.cancelled=true;
+    if(p.scanner.valid()){p.scanner.wait();p.scanner={};}
     if(p.worker.valid()){p.worker.wait();p.worker={};}
 }
 #ifdef REQUIEM_ENABLE_AI_SOUND_GENERATION

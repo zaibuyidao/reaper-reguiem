@@ -57,6 +57,15 @@ bool refreshColors(HWND explorer,unsigned& version){
             bg=paper;
             if(ink!=CLR_NONE && ink!=CLR_DEFAULT)fg=ink;
         }
+    }else if(luminance(bg)>=.179){
+        // Standalone generation actions can run with Media Explorer closed.
+        // REAPER still draws native faders, checkboxes and edits in dark mode.
+        auto config=reinterpret_cast<bool(*)(const char*,char*,int)>(hostFunction("get_config_var_string"));
+        char mode[16]{};
+        if(config && config("win32_darkmode",mode,sizeof(mode)) && !std::strcmp(mode,"1")){
+            bg=RGB(42,42,42);
+            fg=RGB(255,255,255);
+        }
     }
 #endif
 #endif

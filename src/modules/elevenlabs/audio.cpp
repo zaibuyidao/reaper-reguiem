@@ -28,6 +28,7 @@ void Audio::shutdown(){
     pause();
     release(preview);
     peaks.setPreview({});
+    peaks.setVisible({});
     peaks.shutdown();
     file.clear();
     decoded.clear();

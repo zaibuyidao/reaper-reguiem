@@ -1,6 +1,6 @@
 # ElevenLabs audio generation
 
-The [sound effects](../ai_sound_generation/sound.cpp) and [voice](../ai_voice_generation/voice.cpp) libraries each export a module descriptor with request functions. Both link the shared `elevenlabs` target. It owns the binary transfer, MP3 checks, storage and file history. The optional REAPER adapter in `generation_panel.cpp` and `audio.cpp` owns the window, asynchronous work, preview, drag and insert operations. Each instance keeps separate settings, files and cancellation state.
+The [sound effects](../ai_sound_generation/sound.cpp) and [voice](../ai_voice_generation/voice.cpp) libraries each export a module descriptor with request functions. Both link the shared `elevenlabs` target. It owns the binary transfer, MP3 checks, storage and file history. `library.cpp` merges local histories by timestamp, including previously configured directories and the legacy layout. The optional REAPER adapter in `generation_panel.cpp`, `folders.cpp` and `audio.cpp` handles the resizable history, settings, native Media Explorer shortcuts, asynchronous work, preview, drag and insert operations. Each instance keeps separate settings, files and cancellation state.
 
 | CMake switch | Target | Main action | Media Explorer action |
 | --- | --- | --- | --- |

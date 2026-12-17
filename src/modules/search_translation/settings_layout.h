@@ -6,7 +6,7 @@
 #endif
 
 #ifdef REQUIEM_ENABLE_ELEVENLABS
-#define SETTINGS_HEIGHT 182
+#define SETTINGS_HEIGHT 216
 #elif defined(POLISH_LABEL)
 #define SETTINGS_HEIGHT 163
 #else

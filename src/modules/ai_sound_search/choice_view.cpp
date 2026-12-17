@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #endif
 #include "choice_view.hpp"
+#include "ai_scrollbar.hpp"
 #include "preview_io.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -17,47 +18,7 @@ bool tip{},keyboard{};
 Clock::time_point entered{};
 void (*notify)(){};
 void (*menu)(){};
-// Use the same Windows scrollbar as the Explorer sidebars. On SWELL,
-// REAPER provides the scroll range and thumb through CoolSB.
-struct ScrollBar {
-    int lines=-1,page{},position{};
-#ifndef _WIN32
-    int (*uninit)(HWND){};
-    int (*set)(HWND,int,LPSCROLLINFO,BOOL){};
-    BOOL (*show)(HWND,int,BOOL){};
-    bool themed{};
-    void attach(){
-        using Init=BOOL(*)(HWND);
-        auto init=reinterpret_cast<Init>(hostFunction("InitializeCoolSB"));
-        uninit=reinterpret_cast<decltype(uninit)>(hostFunction("UninitializeCoolSB"));
-        set=reinterpret_cast<decltype(set)>(hostFunction("CoolSB_SetScrollInfo"));
-        show=reinterpret_cast<decltype(show)>(hostFunction("CoolSB_ShowScrollBar"));
-        themed=init && uninit && set && show && init(view);
-    }
-#endif
-    void sync(){
-        bool overflow=choices.lines>choices.pageSize;
-        bool resized=choices.lines!=lines || choices.pageSize!=page;
-        if(!resized && choices.first==position)return;
-        lines=choices.lines;
-        page=choices.pageSize;
-        position=choices.first;
-        SCROLLINFO si{sizeof(si),SIF_RANGE|SIF_PAGE|SIF_POS};
-        if(!resized)si.fMask=SIF_POS;
-        si.nMax=std::max(0,choices.lines-1);
-        si.nPage=choices.pageSize;
-        si.nPos=choices.first;
-#ifdef _WIN32
-        SetScrollInfo(view,SB_VERT,&si,TRUE);
-        if(resized)ShowScrollBar(view,SB_VERT,overflow);
-#else
-        if(themed){
-            set(view,SB_VERT,&si,TRUE);
-            if(resized)show(view,SB_VERT,overflow);
-        }
-#endif
-    }
-} bar;
+ScrollBar bar;
 void hover(int index){
     if(index==hot)return;
     if(tip && tooltip)tooltip("",0,0,false);
@@ -157,13 +118,13 @@ void scroll(int step){
     int before=choices.first;
     choices.scroll(step);
     if(before==choices.first)return;
-    bar.sync();
+    bar.sync(choices.lines,choices.pageSize,choices.first);
     InvalidateRect(view,nullptr,FALSE);
 }
 void toggle(int i){
     if(i<0)return;
     choices.toggle(i);
-    bar.sync();
+    bar.sync(choices.lines,choices.pageSize,choices.first);
     InvalidateRect(view,nullptr,FALSE);
     notify();
 }
@@ -230,15 +191,12 @@ HWND attach(HWND parent,int id,int rowHeight,void (*changed)(),void (*showMenu)(
 #else
     view=SWELL_CreateDialog(nullptr,nullptr,parent,(DLGPROC)proc,0);
     if(view)SetWindowLong(view,GWL_ID,id);
-    if(view)bar.attach();
 #endif
+    if(view)bar.attach(view);
     return view;
 }
 void detach(){
-#ifndef _WIN32
-    if(view && bar.themed)bar.uninit(view);
-#endif
-    bar={};
+    bar.detach();
 }
 void populate(::sound_search::Suggestions rows){
     hover(-1);
@@ -270,7 +228,7 @@ void setViewport(int height,int inset){
     topInset=inset;
     choices.setPageSize(height/pitch);
     if(keyboard && choices.cursor>=0)choices.focus(choices.cursor);
-    bar.sync();
+    bar.sync(choices.lines,choices.pageSize,choices.first);
     InvalidateRect(view,nullptr,FALSE);
 }
 bool key(int code){
@@ -307,7 +265,7 @@ bool key(int code){
     }
     keyboard=true;
     choices.focus(i);
-    bar.sync();
+    bar.sync(choices.lines,choices.pageSize,choices.first);
     hover(-1);
     InvalidateRect(view,nullptr,FALSE);
     return true;

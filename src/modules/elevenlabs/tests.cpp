@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include "library.hpp"
 #include "json11.hpp"
 #include <chrono>
 #include <fstream>
@@ -49,6 +50,53 @@ void testConnection(){
     stop=true;
     check(connectionError("cancelled",stop,probe).empty(),"cancelled check");
     reply={200,audio};
+}
+void testLibrary(const fs::path& base){
+    Library lib(base,{});
+    check(lib.root==base/"Requiem"/"ElevenLabs","default library");
+    check(!Library(base,lib.settings()).addShortcut.has_value(),"legacy shortcut preference");
+    lib.addShortcut=true;
+    check(Library(base,lib.settings()).addShortcut==true,"shortcut at default folder");
+    auto effects=lib.directory(false),voiceDir=lib.directory(true);
+    auto legacy=base/"Requiem"/"Data"/"Generated";
+    check(effects==lib.root/"Sound Effects" && voiceDir==lib.root/"Voice","separate directories");
+    auto write=[](const fs::path& path){
+        fs::create_directories(path.parent_path());
+        std::ofstream(path,std::ios::binary)<<"fixture";
+    };
+    write(legacy/"Sound"/"EL-20261215-082050-123456.mp3");
+    write(legacy/"Voice"/"EL-20261215-082051-123456.mp3");
+    for(int i=0;i<64;++i)write(effects/("EL-20261216-120000-"+std::to_string(100000+i)+".mp3"));
+    write(effects/"EL-unfinished.mp3.part");
+    write(effects/"other.mp3");
+    write(voiceDir/"EL-20261216-120000-000000.mp3");
+    check(lib.files(false).size()==65 && lib.files(true).size()==2,"uncapped local and legacy history");
+    auto custom=base/fs::u8path("音频 files");
+    lib.change(custom/"");
+    write(lib.directory(false)/"EL-20261217-021011-000000.mp3");
+    write(lib.directory(true)/"EL-20261217-021011-000001.mp3");
+    Library reopened(base,lib.settings());
+    check(reopened.addShortcut==true,"shortcut follows custom folder");
+    reopened.addShortcut=false;
+    check(Library(base,reopened.settings()).addShortcut==false,"explicit unchecked shortcut");
+    check(reopened.root==custom && reopened.files(true).size()==3,"custom folder round trip");
+    auto paths=reopened.files(false);
+    check(paths.size()==66 && paths.front().parent_path()==legacy/"Sound" &&
+          paths.back().parent_path()==custom/"Sound Effects","merge in timestamp order");
+    reopened.change(reopened.defaultRoot());
+    reopened.change(custom/".");
+    check(reopened.files(false)==paths && reopened.previous.size()==1,"switch without duplicates");
+    check(Library(base,"bad JSON").root==lib.defaultRoot(),"invalid settings");
+    auto ini=base/"shortcuts.ini";
+    check(!hasShortcut(ini,"[reaper_explorer]",custom).has_value(),"unreadable INI");
+    std::ofstream(ini,std::ios::binary)<<"[REAPER]\r\nShortcut0="<<custom.u8string()
+        <<"\r\n[reaper_explorer]\r\nNbShortcuts=2\r\nShortcut0=sounds.ReaperFileList\r\n"
+        <<"ShortcutT0="<<effects.u8string()<<"\r\nShortcut1="<<(custom/"").u8string()
+        <<"\r\nShortcut2="<<effects.u8string()<<"\r\n[reaper_sexplorer]\r\nNbShortcuts=1\r\nShortcut0="
+        <<voiceDir.u8string()<<"\r\n";
+    check(hasShortcut(ini,"[reaper_explorer]",custom).value_or(false),"native shortcut with separator");
+    check(!hasShortcut(ini,"[reaper_explorer]",effects).value_or(true),"ignore caption and stale slots");
+    check(hasShortcut(ini,"[reaper_sexplorer]",voiceDir).value_or(false),"SWELL section");
 }
 void test(const fs::path& root){
     std::atomic_bool stop{false};
@@ -112,6 +160,7 @@ int main(){
     try{
         testConnection();
         if(!fs::create_directory(dir))return 1;
+        testLibrary(dir);
         test(dir);
         fs::remove_all(dir);
         std::cout<<"Offline generation tests passed\n";

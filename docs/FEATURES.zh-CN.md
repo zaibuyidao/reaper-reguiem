@@ -141,9 +141,15 @@ Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换
 
 **Enter** 换行，**Ctrl+Enter**（macOS 上为 **Cmd+Enter**）生成。生成时会将文字发往 ElevenLabs，可能消耗额度。按 **Stop** 或 **Esc** 可取消本地请求，已发出的请求仍可能计费。
 
-单击波形定位，在输入框外按 **空格** 或单击播放按钮试听。左右箭头切换版本，单击版本计数查看当前窗口最近的 50 个文件。将波形拖入编排视图，或使用插入菜单选择当前轨道、新建轨道或给选中对象添加 Take。保存按钮可另存副本。
+两个窗口分别保留本地生成记录，新版本排在最上面。默认显示 3 条，滚动可浏览更早的记录，拉高窗口可同时显示更多条目。每个窗口会记住自己的尺寸。
 
-生成的 MP3 保存在 REAPER 资源目录的 `Requiem/Data/Generated/Sound` 和 `Requiem/Data/Generated/Voice`。工程可能直接引用这些文件。移动或删除原件之前，请把所用媒体复制到工程目录。
+单击每行左侧的播放键试听，单击波形定位。选中一行后，可按 **↑** 或 **↓** 切换版本，按 **空格** 播放或暂停。将波形拖入编排视图，或使用插入菜单选择当前轨道、新建轨道或给选中对象添加 Take。保存按钮可另存副本。
+
+- 在 **AI settings → ElevenLabs → Save folder** 输入或选择保存目录，**Default** 恢复默认值。默认目录在 REAPER 资源目录的 `Requiem/ElevenLabs` 下，音效保存在 `Sound Effects`，配音保存在 `Voice`。
+- 如需常驻入口，勾选 **Add folder to Media Explorer shortcuts** 并按 **OK**。REAPER 会将保存目录加入原生快捷方式。勾选状态会保留。启用时，更换保存目录也会添加新目录的快捷方式。取消勾选后停止自动添加，已添加的快捷方式仍由媒体资源管理器管理。
+- 单击窗口底部的文件夹图标，在媒体资源管理器中查看选中的文件。右键单击历史记录或单击版本计数，可以打开当前保存目录或刷新列表。
+
+更改目录只影响后续生成的文件。历史列表也会读取此前使用过的目录和旧版的 `Requiem/Data/Generated`，保留原文件位置。工程可能直接引用这些文件，移动或删除原件之前请把所用媒体复制到工程目录。
 
 ### 自动润色声音描述
 
@@ -155,7 +161,7 @@ Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换
 
 ### 按需翻译搜索词
 
-打开 **Requiem → AI → AI settings...**，选择 OpenAI（GPT）、Google（Gemini）、DeepSeek 或智谱（GLM）。填入对应的 API Key，可直接修改模型名称。**Target language** 提供 21 种语言，默认为英语，独立于 UCS 的显示语言。**Test text provider** 会发送单词 `rain` 测试当前文本服务，点击 **OK** 保存。
+打开 **Requiem → AI → AI settings...**，选择 OpenAI（GPT）、Google（Gemini）、DeepSeek 或智谱（GLM）。填入对应的 API Key，可直接修改模型名称。**Target language** 提供 21 种语言，默认为英语，独立于 UCS 的显示语言。在左下角的 **Test connection** 菜单中选择当前文本服务或 ElevenLabs。前者发送单词 `rain`，后者只检查音色列表的读取权限。点击 **OK** 保存。
 
 主搜索框需要先启用 REAPER 的按回车更新搜索选项。实时搜索模式下保持 REAPER 的原有行为。**Similarity** 描述框可独立使用快捷键，建议为本地 CLAP 选择英语。
 

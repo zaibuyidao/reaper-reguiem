@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.35
+
+- Both ElevenLabs windows now show a scrolling history of local waveforms, newest first. Three rows are visible by default. Resize each window to compare more versions. The window remembers its size.
+- Choose a shared save folder in **AI settings** and optionally add it to Media Explorer’s native shortcuts. Sound effects and voiceovers use separate subfolders. Existing files stay in place and remain available in history.
+
 ## 0.0.34
 
 - Added independent **AI sound generation** and **AI voice generation** windows under **Requiem → AI** and matching actions in both Main and Media Explorer. Both use the ElevenLabs API key in **AI settings**.

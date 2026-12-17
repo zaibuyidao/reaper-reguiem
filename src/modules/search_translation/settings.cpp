@@ -8,6 +8,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "credentials.hpp"
 #ifdef REQUIEM_ENABLE_ELEVENLABS
 #include "client.hpp"
+#include "folders.hpp"
 #include <chrono>
 #endif
 #include "ucs_languages.hpp"
@@ -53,7 +54,8 @@ struct Options {
     }
 } options;
 std::string modelKey(size_t i){return std::string("TranslationModel_")+services[i].id;}
-enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId,GroupsId,TermsId,PolishId,ElevenId,ElevenTestId };
+enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId,GroupsId,TermsId,PolishId,ElevenId,ElevenTestId,
+          FolderId,BrowseId,DefaultId,ShortcutId };
 struct Draft {
     Options values;
     std::array<std::optional<std::string>,std::size(services)> keys;
@@ -101,11 +103,15 @@ void controls(HWND h,int){
 #endif
     SWELL_MakeLabel(-1,"",StatusId,7,settingsHeight-38,234,16,0);
 #ifdef REQUIEM_ENABLE_ELEVENLABS
-    SWELL_MakeGroupBox("ElevenLabs",-1,7,109,234,31,0);
+    SWELL_MakeGroupBox("ElevenLabs",-1,7,109,234,65,0);
     SWELL_MakeLabel(-1,"API key",-1,14,121,48,12,0);
-    SWELL_MakeEditField(ElevenId,64,120,94,13,ES_PASSWORD);
-    SWELL_MakeButton(0,"Test connection",ElevenTestId,163,119,71,15,0);
-    SWELL_MakeButton(0,"Test text provider",TestId,7,settingsHeight-22,84,15,0);
+    SWELL_MakeEditField(ElevenId,64,120,170,13,ES_PASSWORD);
+    SWELL_MakeLabel(-1,"Save folder",-1,14,139,48,12,0);
+    SWELL_MakeEditField(FolderId,64,138,147,13,ES_AUTOHSCROLL);
+    SWELL_MakeButton(0,"...",BrowseId,214,137,20,15,0);
+    SWELL_MakeButton(0,"Default",DefaultId,194,154,40,15,0);
+    SWELL_MakeCheckBox("Add folder to Media Explorer shortcuts",ShortcutId,14,156,176,10,BS_AUTOCHECKBOX);
+    SWELL_MakeButton(0,"Test connection",TestId,7,settingsHeight-22,84,15,0);
 #else
     SWELL_MakeButton(0,"Test connection",TestId,7,settingsHeight-22,73,15,0);
 #endif
@@ -162,6 +168,24 @@ void status(HWND h){
 #endif
 }
 #ifdef REQUIEM_ENABLE_ELEVENLABS
+int chooseTest(HWND h){
+    auto menu=CreatePopupMenu();
+    if(!menu)return 0;
+    auto name=services[draft->values.provider].name;
+#ifdef _WIN32
+    AppendMenuW(menu,MF_STRING,TestId,audition::decode(name).c_str());
+    AppendMenuW(menu,MF_STRING,ElevenTestId,L"ElevenLabs");
+#else
+    InsertMenu(menu,0,MF_BYPOSITION|MF_STRING,TestId,name);
+    InsertMenu(menu,1,MF_BYPOSITION|MF_STRING,ElevenTestId,"ElevenLabs");
+#endif
+    RECT button{};
+    GetWindowRect(GetDlgItem(h,TestId),&button);
+    int id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,
+                          button.left,button.top-3,0,h,nullptr);
+    DestroyMenu(menu);
+    return id;
+}
 void testEleven(HWND h){
     if(draft->elevenTest.valid())return;
     draft->test.cancel();
@@ -174,7 +198,7 @@ void testEleven(HWND h){
             return eleven::connectionError(key,state->cancelEleven);
         });
     }catch(...){label(h,StatusId,"Could not start the ElevenLabs test.");return;}
-    EnableWindow(GetDlgItem(h,ElevenTestId),FALSE);
+    EnableWindow(GetDlgItem(h,TestId),FALSE);
     label(h,StatusId,"Testing ElevenLabs connection...");
     SetTimer(h,2,50,nullptr);
 }
@@ -184,7 +208,7 @@ void pollEleven(HWND h){
     KillTimer(h,2);
     std::string error;
     try{error=test.get();}catch(...){error="ElevenLabs connection test failed.";}
-    EnableWindow(GetDlgItem(h,ElevenTestId),TRUE);
+    EnableWindow(GetDlgItem(h,TestId),TRUE);
     if(!draft->cancelEleven)label(h,StatusId,error.empty()?"ElevenLabs connection successful.":error);
 }
 #endif
@@ -198,6 +222,13 @@ void load(HWND h,size_t i){
     draft->loading=false;
 }
 bool apply(HWND h){
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    bool shortcut=IsDlgButtonChecked(h,ShortcutId)==BST_CHECKED;
+    if(auto error=generation::configureFolder(text(h,FolderId),shortcut)){
+        label(h,StatusId,error);
+        return false;
+    }
+#endif
     for(size_t i=0;i<std::size(services);++i){
         auto& key=draft->keys[i];
         if(key && *key!=draft->original[i] && !storeKey(Provider(i),*key)){
@@ -234,6 +265,10 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
 #ifdef REQUIEM_ENABLE_ELEVENLABS
         draft->elevenOriginal=elevenKey();
         label(h,ElevenId,draft->elevenOriginal);
+        auto store=generation::library();
+        label(h,FolderId,store.root.u8string());
+        CheckDlgButton(h,ShortcutId,generation::shortcutEnabled(store)?BST_CHECKED:BST_UNCHECKED);
+        label(h,TestId,"Test connection  ▾");
 #endif
         for(auto& language:ucs::languages)add(h,LanguageId,language.title);
         SendMessage(GetDlgItem(h,ProviderId),CB_SETCURSEL,options.provider,0);
@@ -258,7 +293,8 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
     if(msg==WM_TIMER && w==1){
         if(auto result=draft->test.poll()){
             KillTimer(h,1);
-            label(h,StatusId,result->error.empty()?"Connection successful.":result->error);
+            auto name=std::string(services[draft->values.provider].name);
+            label(h,StatusId,result->error.empty()?name+" connection successful.":result->error);
         }
         return TRUE;
     }
@@ -269,7 +305,17 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
     if(msg!=WM_COMMAND || draft->loading)return FALSE;
     int id=LOWORD(w);
 #ifdef REQUIEM_ENABLE_ELEVENLABS
-    if(id==ElevenTestId){testEleven(h);return TRUE;}
+    if(id==DefaultId || id==BrowseId){
+        auto path=id==DefaultId?generation::library().defaultRoot().u8string():
+            generation::pickFolder(h,text(h,FolderId));
+        if(!path.empty())label(h,FolderId,path);
+        return TRUE;
+    }
+    if(id==TestId){
+        int choice=chooseTest(h);
+        if(choice==ElevenTestId){testEleven(h);return TRUE;}
+        if(choice!=TestId)return TRUE;
+    }
     if(id==TestId || id==IDOK)draft->cancelEleven=true;
 #endif
     if(id==IDOK || id==TestId){
@@ -281,7 +327,7 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
             request.key=*draft->keys[draft->values.provider];
             request.text="rain";
             draft->test.start(std::move(request));
-            label(h,StatusId,"Testing with the word 'rain'...");
+            label(h,StatusId,std::string("Testing ")+services[draft->values.provider].name+" with 'rain'...");
             SetTimer(h,1,50,nullptr);
         }
         return TRUE;
