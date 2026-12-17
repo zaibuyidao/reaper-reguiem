@@ -10,20 +10,26 @@
 
 namespace translation {
 namespace {
+constexpr size_t providers=std::size(services);
+const char* environment(size_t p){
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    if(p==providers)return "ELEVENLABS_API_KEY";
+#endif
+    return services[p].environment;
+}
 #ifdef _WIN32
-std::wstring account(Provider p){
-    std::string name=services[size_t(p)].environment;
+std::wstring account(size_t p){
+    std::string name=environment(p);
     return L"Requiem/SearchTranslation/"+std::wstring(name.begin(),name.end());
 }
 #elif defined(__APPLE__)
 constexpr char service[]="Requiem.SearchTranslation";
 #else
 // Don't write keys into a portable REAPER profile or require a keyring daemon.
-std::string sessionKeys[std::size(services)];
+std::string sessionKeys[providers+1];
 #endif
-}
-std::string readKey(Provider p){
-    auto variable=services[size_t(p)].environment;
+std::string readCredential(size_t p){
+    auto variable=environment(p);
 #ifdef _WIN32
     PCREDENTIALW cred{};
     if(CredReadW(account(p).c_str(),CRED_TYPE_GENERIC,0,&cred)){
@@ -53,7 +59,7 @@ std::string readKey(Provider p){
 #endif
 }
 
-bool storeKey(Provider p,const std::string& key){
+bool storeCredential(size_t p,const std::string& key){
 #ifdef _WIN32
     auto name=account(p);
     if(key.empty())return CredDeleteW(name.c_str(),CRED_TYPE_GENERIC,0) || GetLastError()==ERROR_NOT_FOUND;
@@ -65,7 +71,7 @@ bool storeKey(Provider p,const std::string& key){
     cred.Persist=CRED_PERSIST_LOCAL_MACHINE;
     return CredWriteW(&cred,0)!=FALSE;
 #elif defined(__APPLE__)
-    auto variable=services[size_t(p)].environment;
+    auto variable=environment(p);
     SecKeychainItemRef item{};
     auto status=SecKeychainFindGenericPassword(nullptr,sizeof(service)-1,service,UInt32(strlen(variable)),variable,
                                                nullptr,nullptr,&item);
@@ -82,4 +88,11 @@ bool storeKey(Provider p,const std::string& key){
     return true;
 #endif
 }
+}
+std::string readKey(Provider p){return readCredential(size_t(p));}
+bool storeKey(Provider p,const std::string& key){return storeCredential(size_t(p),key);}
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+std::string elevenKey(){return readCredential(providers);}
+bool storeElevenKey(const std::string& key){return storeCredential(providers,key);}
+#endif
 }

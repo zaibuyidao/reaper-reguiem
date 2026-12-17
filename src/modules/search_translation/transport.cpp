@@ -1,4 +1,4 @@
-#include "translation.hpp"
+#include "transport.hpp"
 #include <chrono>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -31,7 +31,7 @@ struct Handle {
     void close(){if(h)CloseHandle(h);h=nullptr;}
     ~Handle(){close();}
 };
-bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout){
+bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout,size_t limit){
     wchar_t dir[MAX_PATH]{};
     auto n=GetSystemDirectoryW(dir,MAX_PATH);
     if(!n || n>=MAX_PATH)return false;
@@ -72,7 +72,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
         DWORD count{};
         if(PeekNamedPipe(reader.h,nullptr,0,nullptr,&count,nullptr) && count){
             char buf[8192];
-            if(!ReadFile(reader.h,buf,sizeof(buf),&count,nullptr) || output.size()+count>maxResponse)break;
+            if(!ReadFile(reader.h,buf,sizeof(buf),&count,nullptr) || output.size()+count>limit)break;
             output.append(buf,count);
         }else if(WaitForSingleObject(process.h,30)==WAIT_OBJECT_0){
             if(PeekNamedPipe(reader.h,nullptr,0,nullptr,&count,nullptr) && count)continue;
@@ -84,7 +84,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     return false;
 }
 #else
-bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout){
+bool exchange(const std::string& input,std::string& output,const std::atomic_bool& cancelled,int timeout,size_t limit){
     int fd[2];
     if(socketpair(AF_UNIX,SOCK_STREAM,0,fd))return false;
     posix_spawn_file_actions_t actions;
@@ -124,7 +124,7 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
             auto n=read(fd[0],buf,sizeof(buf));
             if(n<0 && errno==EINTR)continue;
             if(n==0){done=true;break;}
-            if(n<0 || output.size()+size_t(n)>maxResponse)break;
+            if(n<0 || output.size()+size_t(n)>limit)break;
             output.append(buf,size_t(n));
         }
     }
@@ -135,19 +135,23 @@ bool exchange(const std::string& input,std::string& output,const std::atomic_boo
     return done && WIFEXITED(status) && WEXITSTATUS(status)==0;
 }
 #endif
+}
 Response sendRequest(const char* url,const std::string& key,const std::string& json,
-                     const std::atomic_bool& cancelled,int timeout){
-    std::string config="proto = \"=https\"\nconnect-timeout = 5\nmax-time = "+std::to_string(timeout)+"\nmax-filesize = 262144\n"
+                     const std::atomic_bool& cancelled,int timeout,size_t limit,Auth auth){
+    for(unsigned char c:key)if(c<=32 || c>=127 || c=='"' || c=='\\')return {};
+    std::string config="proto = \"=https\"\nconnect-timeout = 5\nmax-time = "+std::to_string(timeout)+"\nmax-filesize = "+std::to_string(limit)+"\n"
         "write-out = \"\\n%{http_code}\"\nheader = \"Content-Type: application/json\"\n";
-    config+="url = \""+std::string(url)+"\"\nheader = \"Authorization: Bearer "+key+"\"\ndata-raw = \"";
+    config+="url = \""+std::string(url)+"\"\nheader = \"";
+    config+=(auth==Auth::xiKey?"xi-api-key: ":"Authorization: Bearer ")+key+"\"\n";
+    if(!json.empty())config+="data-raw = \"";
     for(char c:json){
         if(c=='"' || c=='\\')config+='\\';
         config+=c;
     }
-    config+="\"\n";
+    if(!json.empty())config+="\"\n";
     std::string output;
     output.reserve(maxResponse);
-    if(config.size()>60000 || cancelled || !exchange(config,output,cancelled,timeout))return {};
+    if(config.size()>60000 || cancelled || !exchange(config,output,cancelled,timeout,limit+4))return {};
     auto i=output.rfind('\n');
     if(i==output.npos || output.size()-i!=4)return {};
     int code=0;
@@ -158,11 +162,10 @@ Response sendRequest(const char* url,const std::string& key,const std::string& j
     output.resize(i);
     return {code,std::move(output)};
 }
-}
 Response post(const char* url,const std::string& key,const std::string& json,const std::atomic_bool& cancelled){
-    return sendRequest(url,key,json,cancelled,15);
+    return sendRequest(url,key,json,cancelled,15,maxResponse,Auth::bearer);
 }
 Response postLong(const char* url,const std::string& key,const std::string& json,const std::atomic_bool& cancelled){
-    return sendRequest(url,key,json,cancelled,60);
+    return sendRequest(url,key,json,cancelled,60,maxResponse,Auth::bearer);
 }
 }

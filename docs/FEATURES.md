@@ -130,6 +130,21 @@ Open **Requiem → AI → AI sound design...** or run **Requiem: AI sound design
 
 The provider receives your description. A follow-up also sends the original brief and the most recent plan. Start a new plan before switching providers. Requests can incur API charges. No audio or project files are sent.
 
+### ElevenLabs sound effects and voiceovers
+
+In **Requiem → AI → AI settings...**, enter your ElevenLabs API key once and click **OK**. Both tools use this key. The text provider key is separate. On Linux, set `ELEVENLABS_API_KEY` before launching REAPER to keep the key across sessions. Allow voice listing and text-to-speech for voiceovers, and sound generation for effects.
+
+Open either window from **Requiem → AI** or the **Main** or **Media Explorer** Actions list.
+
+- **AI sound generation** takes a description. Set **Duration** to **Auto**, a number of seconds or **Time selection** (0.5–30 seconds). **Loop** requests a seamless loop. **More** exposes prompt influence and optional polishing. Polishing sends the description to the text provider first and shows the revised text in the editor.
+- **AI voice generation** loads your available voices. Select a voice and speed, then type the exact script. Under **More**, change the model or stability, or refresh the voice list. The script skips polishing and translation.
+
+Press **Enter** for a new line or **Ctrl+Enter** (**Cmd+Enter** on macOS) to generate. Generation sends the text to ElevenLabs and can use credits. **Stop** or **Esc** cancels the local request. A submitted job can still incur charges.
+
+Click the waveform to seek. Click Play or press **Space** outside the editor to preview. Use the arrows to compare versions or click the counter to choose from the last 50 files for that window. Drag the waveform into the arrangement or use the insert menu for the current track, a new track or a new take on each selected item. The save button exports a copy.
+
+Generated MP3s stay in the REAPER resource folder under `Requiem/Data/Generated/Sound` and `Requiem/Data/Generated/Voice`. Projects can reference these files. Copy the media into the project before moving or deleting the originals.
+
 ### Polish sound descriptions
 
 In **Requiem → AI → AI settings...**, select **Auto-polish descriptions in AI tools and Similarity** and click **OK** to save. The option is off by default. The model rewrites your input in its original language while preserving sources, timing and constraints. **Target language** still controls search terms and translations.
@@ -140,7 +155,7 @@ In **Requiem → AI → AI settings...**, select **Auto-polish descriptions in A
 
 ### Translate search text on demand
 
-Open **Requiem → AI → AI settings...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test connection** sends the word `rain` with the current settings. Select **OK** to save.
+Open **Requiem → AI → AI settings...** and choose OpenAI (GPT), Google (Gemini), DeepSeek or Zhipu (GLM). Enter your API key and edit the model name if needed. **Target language** offers 21 choices and defaults to English, independently of the UCS display language. **Test text provider** sends the word `rain` to the selected text provider. Select **OK** to save.
 
 For the main search box, enable REAPER’s option to update search only on Enter. Live search keeps its existing behavior. The shortcuts also work independently in the **Similarity** description field. English is recommended for the local CLAP model.
 

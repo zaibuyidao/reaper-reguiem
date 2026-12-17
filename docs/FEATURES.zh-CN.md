@@ -130,6 +130,21 @@ Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换
 
 请求会发送文字描述给所选服务商，追问还会附带最初的需求和上一版方案。切换服务商后需新建方案。请求可能产生 API 费用，音频和工程文件留在本机。
 
+### ElevenLabs 音效生成和配音生成
+
+在 **Requiem → AI → AI settings...** 的 **ElevenLabs** 区域填写一次 API Key，点击 **OK**。两个生成工具共用这把密钥。上方的文本服务使用各自的密钥。Linux 用户可在启动 REAPER 前设置 `ELEVENLABS_API_KEY` 以便跨会话使用。音效需要音效生成权限，配音需要读取音色列表和文字转语音权限。
+
+可从 **Requiem → AI** 菜单、主操作列表或媒体资源管理器操作列表打开两个窗口。
+
+- **AI sound generation** 用文字描述声音。**Duration** 可选自动、指定秒数或跟随时间选区，手动指定和选区时长范围为 0.5～30 秒。**Loop** 请求生成无缝循环。在 **More** 中可调整描述的影响程度和自动润色。启用润色后，描述先发给文本服务商，润色结果会显示在输入框中。
+- **AI voice generation** 打开时加载可用音色。选好音色和语速后输入台词，在 **More** 中调整模型和稳定性，或刷新音色列表。配音会保留原始台词，跳过自动润色和翻译。
+
+**Enter** 换行，**Ctrl+Enter**（macOS 上为 **Cmd+Enter**）生成。生成时会将文字发往 ElevenLabs，可能消耗额度。按 **Stop** 或 **Esc** 可取消本地请求，已发出的请求仍可能计费。
+
+单击波形定位，在输入框外按 **空格** 或单击播放按钮试听。左右箭头切换版本，单击版本计数查看当前窗口最近的 50 个文件。将波形拖入编排视图，或使用插入菜单选择当前轨道、新建轨道或给选中对象添加 Take。保存按钮可另存副本。
+
+生成的 MP3 保存在 REAPER 资源目录的 `Requiem/Data/Generated/Sound` 和 `Requiem/Data/Generated/Voice`。工程可能直接引用这些文件。移动或删除原件之前，请把所用媒体复制到工程目录。
+
 ### 自动润色声音描述
 
 在 **Requiem → AI → AI settings...** 勾选 **Auto-polish descriptions in AI tools and Similarity**，点击 **OK** 保存。默认关闭。润色使用输入的原语言，保留声音来源、时序和限制条件。**Target language** 仍用于搜索词和翻译。
@@ -140,7 +155,7 @@ Requiem 分别记忆语言和显示模式，默认在右侧显示 CatID。切换
 
 ### 按需翻译搜索词
 
-打开 **Requiem → AI → AI settings...**，选择 OpenAI（GPT）、Google（Gemini）、DeepSeek 或智谱（GLM）。填入对应的 API Key，可直接修改模型名称。**Target language** 提供 21 种语言，默认为英语，独立于 UCS 的显示语言。**Test connection** 会发送单词 `rain` 测试当前配置，点击 **OK** 保存。
+打开 **Requiem → AI → AI settings...**，选择 OpenAI（GPT）、Google（Gemini）、DeepSeek 或智谱（GLM）。填入对应的 API Key，可直接修改模型名称。**Target language** 提供 21 种语言，默认为英语，独立于 UCS 的显示语言。**Test text provider** 会发送单词 `rain` 测试当前文本服务，点击 **OK** 保存。
 
 主搜索框需要先启用 REAPER 的按回车更新搜索选项。实时搜索模式下保持 REAPER 的原有行为。**Similarity** 描述框可独立使用快捷键，建议为本地 CLAP 选择英语。
 

@@ -1,0 +1,120 @@
+#include "client.hpp"
+#include "json11.hpp"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace eleven;
+using json11::Json;
+void check(bool value,const char* label){if(!value)throw std::runtime_error(label);}
+std::string path;
+Json payload;
+int calls{};
+std::string audio=std::string("\xff\xfb\x90\0",4)+std::string(413,'\0');
+translation::Response reply{200,audio};
+translation::Response mock(const char* url,const std::string& key,const std::string& json,Cancel){
+    check(key=="offline-key","shared key");
+    path=url;
+    ++calls;
+    if(json.empty()){
+        if(path.find("next_page_token")==path.npos)
+            return {200,R"({"voices":[{"name":"林澜","voice_id":"id_A"}],"has_more":true,"next_page_token":"b="})"};
+        return {200,R"({"voices":[{"voice_id":"id_A"},{"voice_id":"B2"},{"voice_id":"a/b"}]})"};
+    }
+    std::string error;
+    payload=Json::parse(json,error);
+    check(error.empty(),"valid JSON");
+    return reply;
+}
+void testConnection(){
+    std::atomic_bool stop{false};
+    auto probe=[](const char* url,const std::string& key,const std::string& json,Cancel){
+        check(std::string(url)=="/v2/voices?page_size=1&include_total_count=false" &&
+              key=="draft-key" && json.empty(),"read-only test with current key");
+        return reply;
+    };
+    check(!connectionError("",stop,probe).empty(),"missing ElevenLabs key");
+    check(!connectionError("invalid key",stop,probe).empty(),"malformed ElevenLabs key");
+    reply={200,R"({"voices":[]})"};
+    check(connectionError("draft-key",stop,probe).empty(),"connected without saved voices");
+    reply={200,"<html>error</html>"};
+    check(!connectionError("draft-key",stop,probe).empty(),"reject unexpected reply");
+    reply={401,R"({"detail":{"status":"missing_permissions"}})"};
+    check(connectionError("draft-key",stop,probe).find("Voices Read")!=std::string::npos,"limited key");
+    reply={401,"draft-key"};
+    auto message=connectionError("draft-key",stop,probe);
+    check(!message.empty() && message.find("draft-key")==message.npos,"redacted connection error");
+    stop=true;
+    check(connectionError("cancelled",stop,probe).empty(),"cancelled check");
+    reply={200,audio};
+}
+void test(const fs::path& root){
+    std::atomic_bool stop{false};
+    Request r;
+    r.key="offline-key";r.text="雨夜 \"鞋子\"\nwater";r.directory=root/"audio";
+    Run run{};
+#ifdef REQUIEM_ENABLE_AI_SOUND_GENERATION
+    run=sound.generate;
+    r.loop=true;
+    auto fx=run(r,stop,mock);
+    check(fx.error.empty() && fs::file_size(fx.file)==audio.size(),"binary MP3");
+    check(path=="/v1/sound-generation?output_format=mp3_44100_128" &&
+          payload["text"]==r.text && payload["loop"].bool_value() &&
+          payload["prompt_influence"].number_value()==.30 &&
+          !payload.object_items().count("duration_seconds"),"auto duration and loop");
+    r.seconds=30.1;
+    auto count=calls;
+    check(!run(r,stop,mock).error.empty() && calls==count,"duration outside limits");
+    r.seconds=2.5;
+    check(run(r,stop,mock).error.empty() && payload["duration_seconds"].number_value()==2.5,"selection");
+    check(history(r.directory).size()==2,"separate versions");
+#endif
+#ifdef REQUIEM_ENABLE_AI_VOICE_GENERATION
+    r.directory=root/"voice";
+    auto list=voice.voices(r,stop,mock);
+    check(list.voices.size()==2 && list.voices[0].name=="林澜" &&
+          path.find("next_page_token=%62%3D")!=path.npos,"paginated voices");
+    run=voice.generate;
+    r.model="eleven_multilingual_v2";r.voice="../bad";r.percent=55;r.speed=1.2;
+    auto before=calls;
+    check(!run(r,stop,mock).error.empty() && calls==before,"voice ID validation");
+    r.voice="id_A";
+    auto vo=run(r,stop,mock);
+    check(vo.error.empty() && path=="/v1/text-to-speech/id_A?output_format=mp3_44100_128" &&
+          payload["text"]==r.text && payload["voice_settings"]["speed"].number_value()==1.2 &&
+          payload["voice_settings"]["stability"].number_value()==.55 &&
+          payload["model_id"]==r.model,"voice settings and verbatim script");
+    check(history(r.directory).size()==1,"independent voice history");
+#endif
+    auto files=history(r.directory);
+    reply={200,"{\"detail\":\"no audio\"}"};
+    check(!run(r,stop,mock).error.empty(),"non audio");
+    reply={200,audio.substr(0,40)};
+    check(!run(r,stop,mock).error.empty(),"truncated audio");
+    reply={401,"offline-key"};
+    auto error=run(r,stop,mock).error;
+    check(!error.empty() && error.find(r.key)==error.npos,"redact API error");
+    int n=calls;
+    stop=true;
+    check(run(r,stop,mock).file.empty() && n==calls,"cancelled");
+    stop=false;r.key="bad\nheader";
+    check(!run(r,stop,mock).error.empty() && n==calls,"invalid key");
+    check(files==history(r.directory),"failures preserve history");
+    for(auto& file:fs::directory_iterator(r.directory))
+        check(file.path().extension()==".mp3","no partial files");
+}
+}
+int main(){
+    auto dir=fs::temp_directory_path()/("requiem-generation-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    try{
+        testConnection();
+        if(!fs::create_directory(dir))return 1;
+        test(dir);
+        fs::remove_all(dir);
+        std::cout<<"Offline generation tests passed\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+}

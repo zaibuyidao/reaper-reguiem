@@ -51,7 +51,7 @@ bool refreshColors(HWND explorer,unsigned& version){
     fg=themed(same?"genlist_fg":"col_main_text",fg);
 #ifdef _WIN32
     // Media Explorer can follow REAPER's dark window mode independently of the theme file.
-    if(auto tree=GetDlgItem(explorer,1000)){
+    if(auto tree=explorer?GetDlgItem(explorer,1000):nullptr){
         auto paper=TreeView_GetBkColor(tree),ink=TreeView_GetTextColor(tree);
         if(paper!=CLR_NONE && paper!=CLR_DEFAULT && luminance(paper)<.179){
             bg=paper;

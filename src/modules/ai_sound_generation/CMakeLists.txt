@@ -1,0 +1,1 @@
+add_generator(ai_sound_generation sound.cpp REQUIEM_ENABLE_AI_SOUND_GENERATION)

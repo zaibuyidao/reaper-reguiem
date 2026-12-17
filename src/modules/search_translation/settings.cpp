@@ -6,6 +6,10 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "settings.hpp"
 #include "settings_layout.h"
 #include "credentials.hpp"
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+#include "client.hpp"
+#include <chrono>
+#endif
 #include "ucs_languages.hpp"
 #include "preview_io.hpp"
 #include "silence.hpp"
@@ -49,12 +53,18 @@ struct Options {
     }
 } options;
 std::string modelKey(size_t i){return std::string("TranslationModel_")+services[i].id;}
-enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId,GroupsId,TermsId,PolishId };
+enum Id { ProviderId=1300,ModelId,KeyId,LanguageId,StatusId,TestId,GroupsId,TermsId,PolishId,ElevenId,ElevenTestId };
 struct Draft {
     Options values;
     std::array<std::optional<std::string>,std::size(services)> keys;
     std::array<std::string,std::size(services)> original;
     Session test;
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    std::string elevenOriginal;
+    std::atomic_bool cancelEleven{false};
+    std::future<std::string> elevenTest;
+    ~Draft(){cancelEleven=true;}
+#endif
     bool loading{};
 };
 Draft* draft{};
@@ -90,7 +100,15 @@ void controls(HWND h,int){
     SWELL_MakeCheckBox(POLISH_LABEL,PolishId,7,110,234,12,BS_AUTOCHECKBOX);
 #endif
     SWELL_MakeLabel(-1,"",StatusId,7,settingsHeight-38,234,16,0);
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    SWELL_MakeGroupBox("ElevenLabs",-1,7,109,234,31,0);
+    SWELL_MakeLabel(-1,"API key",-1,14,121,48,12,0);
+    SWELL_MakeEditField(ElevenId,64,120,94,13,ES_PASSWORD);
+    SWELL_MakeButton(0,"Test connection",ElevenTestId,163,119,71,15,0);
+    SWELL_MakeButton(0,"Test text provider",TestId,7,settingsHeight-22,84,15,0);
+#else
     SWELL_MakeButton(0,"Test connection",TestId,7,settingsHeight-22,73,15,0);
+#endif
     SWELL_MakeButton(1,"OK",IDOK,136,settingsHeight-22,50,15,0);
     SWELL_MakeButton(0,"Cancel",IDCANCEL,191,settingsHeight-22,50,15,0);
 }
@@ -143,6 +161,33 @@ void status(HWND h){
     label(h,StatusId,"The provider receives your text. API charges may apply.");
 #endif
 }
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+void testEleven(HWND h){
+    if(draft->elevenTest.valid())return;
+    draft->test.cancel();
+    KillTimer(h,1);
+    auto key=text(h,ElevenId);
+    if(key.empty()){label(h,StatusId,"Enter an ElevenLabs API key first.");return;}
+    draft->cancelEleven=false;
+    try{
+        draft->elevenTest=std::async(std::launch::async,[state=draft,key=std::move(key)]{
+            return eleven::connectionError(key,state->cancelEleven);
+        });
+    }catch(...){label(h,StatusId,"Could not start the ElevenLabs test.");return;}
+    EnableWindow(GetDlgItem(h,ElevenTestId),FALSE);
+    label(h,StatusId,"Testing ElevenLabs connection...");
+    SetTimer(h,2,50,nullptr);
+}
+void pollEleven(HWND h){
+    auto& test=draft->elevenTest;
+    if(!test.valid() || test.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    KillTimer(h,2);
+    std::string error;
+    try{error=test.get();}catch(...){error="ElevenLabs connection test failed.";}
+    EnableWindow(GetDlgItem(h,ElevenTestId),TRUE);
+    if(!draft->cancelEleven)label(h,StatusId,error.empty()?"ElevenLabs connection successful.":error);
+}
+#endif
 void load(HWND h,size_t i){
     draft->loading=true;
     draft->values.provider=i;
@@ -160,6 +205,13 @@ bool apply(HWND h){
             return false;
         }
     }
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    auto key=text(h,ElevenId);
+    if(key!=draft->elevenOriginal && !storeElevenKey(key)){
+        label(h,StatusId,"Could not save the ElevenLabs API key.");
+        return false;
+    }
+#endif
     options=draft->values;
     if(save){
         save(section,providerKey,services[options.provider].id,true);
@@ -179,6 +231,10 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
     if(msg==WM_INITDIALOG){
         draft->loading=true;
         for(auto& service:services)add(h,ProviderId,service.name);
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+        draft->elevenOriginal=elevenKey();
+        label(h,ElevenId,draft->elevenOriginal);
+#endif
         for(auto& language:ucs::languages)add(h,LanguageId,language.title);
         SendMessage(GetDlgItem(h,ProviderId),CB_SETCURSEL,options.provider,0);
         SendMessage(GetDlgItem(h,LanguageId),CB_SETCURSEL,options.language,0);
@@ -196,6 +252,9 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
         load(h,options.provider);
         return TRUE;
     }
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    if(msg==WM_TIMER && w==2){pollEleven(h);return TRUE;}
+#endif
     if(msg==WM_TIMER && w==1){
         if(auto result=draft->test.poll()){
             KillTimer(h,1);
@@ -209,6 +268,10 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
     }
     if(msg!=WM_COMMAND || draft->loading)return FALSE;
     int id=LOWORD(w);
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    if(id==ElevenTestId){testEleven(h);return TRUE;}
+    if(id==TestId || id==IDOK)draft->cancelEleven=true;
+#endif
     if(id==IDOK || id==TestId){
         capture(h);
         if(id==IDOK){
@@ -227,7 +290,10 @@ INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM){
         capture(h);
         auto i=size_t(SendMessage(GetDlgItem(h,ProviderId),CB_GETCURSEL,0,0));
         if(i<std::size(services) && i!=draft->values.provider)load(h,i);
-    }else if((id!=ModelId && id!=KeyId) || HIWORD(w)!=EN_CHANGE)return FALSE;
+    }else if((id!=ModelId && id!=KeyId && id!=ElevenId) || HIWORD(w)!=EN_CHANGE)return FALSE;
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+    draft->cancelEleven=true;
+#endif
     draft->test.cancel();
     KillTimer(h,1);
     status(h);

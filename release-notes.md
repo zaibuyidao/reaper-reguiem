@@ -1,5 +1,11 @@
 # Requiem release notes
 
+## 0.0.34
+
+- Added independent **AI sound generation** and **AI voice generation** windows under **Requiem → AI** and matching actions in both Main and Media Explorer. Both use the ElevenLabs API key in **AI settings**.
+- Generate a sound effect with an optional loop and duration, or choose a voice, model, speed and stability for a script. Press **Ctrl+Enter** to generate. ElevenLabs may charge for requests.
+- Preview the waveform, compare recent versions, save a copy or drag audio into the arrangement. The insert menu supports the current track, a new track and new takes on selected items.
+
 ## 0.0.33
 
 - **AI settings** now offers optional auto-polishing for AI sound search, AI sound design and manual Similarity text searches. It displays the revised description in the original language and leaves translation shortcuts unchanged.

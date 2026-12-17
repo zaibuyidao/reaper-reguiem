@@ -1,5 +1,8 @@
 #include "ai_ui.hpp"
 #include "similarity.hpp"
+#ifdef REQUIEM_ENABLE_ELEVENLABS
+#include "generation.hpp"
+#endif
 #ifdef REQUIEM_ENABLE_AI_SOUND_SEARCH
 #include "panel.hpp"
 #endif
@@ -23,6 +26,7 @@ struct Tool {
     int (*key)(MSG*,HWND);
     void (*close)();
     void (*stop)();
+    bool standalone{};
     int ids[2]{};
 };
 Tool tools[]={
@@ -37,6 +41,18 @@ Tool tools[]={
      {{0,"REQUIEM_AI_SOUND_DESIGN","Requiem: AI sound design...",nullptr},
       {32063,"REQUIEM_ME_AI_SOUND_DESIGN","Requiem: AI sound design...",nullptr}},
      sound_design::showPanel,sound_design::panelKey,sound_design::closePanel,sound_design::stopPanel},
+#endif
+#ifdef REQUIEM_ENABLE_AI_SOUND_GENERATION
+    {0xe798,"AI sound generation...",
+     {{0,"REQUIEM_AI_SOUND_GENERATION","Requiem: AI sound generation...",nullptr},
+      {32063,"REQUIEM_ME_AI_SOUND_GENERATION","Requiem: AI sound generation...",nullptr}},
+     generation::Sound::open,generation::Sound::key,generation::Sound::close,generation::Sound::stop,true},
+#endif
+#ifdef REQUIEM_ENABLE_AI_VOICE_GENERATION
+    {0xe799,"AI voice generation...",
+     {{0,"REQUIEM_AI_VOICE_GENERATION","Requiem: AI voice generation...",nullptr},
+      {32063,"REQUIEM_ME_AI_VOICE_GENERATION","Requiem: AI voice generation...",nullptr}},
+     generation::Voice::open,generation::Voice::key,generation::Voice::close,generation::Voice::stop,true},
 #endif
 };
 bool inSimilarity(HWND focus){
@@ -59,7 +75,8 @@ accelerator_register_t accelerator{intercept,true,nullptr};
 bool action(KbdSectionInfo*,int id,int,int,int,HWND){
     if(!id)return false;
     for(auto& tool:tools)if(id==tool.ids[0] || id==tool.ids[1]){
-        if(explorer && IsWindow(explorer) && IsWindowVisible(explorer))
+        if(tool.standalone)tool.open(host->hwnd_main,false);
+        else if(explorer && IsWindow(explorer) && IsWindowVisible(explorer))
             tool.open(explorer,inSimilarity(GetFocus()));
         else if(openExplorer && openExplorer("",false))pendingOpen=tool.menu;
         return true;
@@ -70,6 +87,7 @@ bool action(KbdSectionInfo*,int id,int,int,int,HWND){
 void* hostFunction(const char* name){
     return host?host->GetFunc(name):nullptr;
 }
+HWND activeExplorer(){return explorer;}
 bool down(int key){
 #ifdef _WIN32
     return (GetKeyState(key)&0x8000)!=0;
@@ -114,7 +132,7 @@ void update(HWND window){
     }
 }
 void detach(){
-    for(auto& tool:tools)tool.close();
+    for(auto& tool:tools)if(!tool.standalone)tool.close();
     explorer=nullptr;
 }
 void shutdown(){
@@ -170,7 +188,7 @@ bool append(HMENU root){
 }
 bool command(HWND window,unsigned id){
     for(auto& tool:tools)if(id==tool.menu){
-        tool.open(window,inSimilarity(GetFocus()));
+        tool.open(tool.standalone?host->hwnd_main:window,inSimilarity(GetFocus()));
         return true;
     }
     return false;

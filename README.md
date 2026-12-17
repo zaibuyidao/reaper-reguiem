@@ -10,6 +10,7 @@ Requiem is a native REAPER extension for browsing, previewing, and arranging aud
 - Search Media Explorer databases locally with CLAP using reference audio or English descriptions.
 - Open **Requiem → AI → AI sound search...**, describe a scene and press **Enter**. Click one or more suggested phrases, then press **Ctrl+Enter** to search Media Explorer or Similarity.
 - Open **Requiem → AI → AI sound design...** for layers, alternative sources, Foley and an FX chain. Refine the plan, copy it or click a source phrase to search.
+- Generate sound effects and voiceovers from text with **AI sound generation** and **AI voice generation**. Enter one ElevenLabs API key in **AI settings**. Preview versions and insert the chosen audio into REAPER.
 - Translate on demand in the main search box or Similarity. Search with the translation alone or append it to the original text.
 - Skip silence during preview and drag individual audio segments into the arrange view.
 - Adjust the file list row height and the text size of the file list and sidebar.
@@ -44,6 +45,6 @@ cmake --install build --config Release --prefix stage
 
 Similarity is included by default. To omit the tab, menu and local CLAP worker, add `-DREQUIEM_ENABLE_SIMILARITY=OFF` to the first command.
 
-Build without [AI sound search](src/modules/ai_sound_search/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_SEARCH=OFF` or without [AI sound design](src/modules/ai_sound_design/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_DESIGN=OFF`. Setting `-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF` removes translation, both AI panels and the [shared client](src/modules/search_translation/README.md).
+Build without [AI sound search](src/modules/ai_sound_search/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_SEARCH=OFF` or without [AI sound design](src/modules/ai_sound_design/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_DESIGN=OFF`. Disable either [ElevenLabs module](src/modules/elevenlabs/README.md) with `-DREQUIEM_ENABLE_AI_SOUND_GENERATION=OFF` or `-DREQUIEM_ENABLE_AI_VOICE_GENERATION=OFF`. Setting `-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF` removes translation, all AI panels and the [shared client](src/modules/search_translation/README.md).
 
 The extension is written to `stage/UserPlugins`. See the [build workflow](.github/workflows/build.yml) for platform-specific configuration.

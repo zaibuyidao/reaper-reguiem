@@ -1,0 +1,1 @@
+add_generator(ai_voice_generation voice.cpp REQUIEM_ENABLE_AI_VOICE_GENERATION)

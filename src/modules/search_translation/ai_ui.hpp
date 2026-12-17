@@ -7,6 +7,7 @@ inline int (*themeColor)(const char*,int){};
 bool control();
 bool down(int key);
 void* hostFunction(const char* name);
+HWND activeExplorer();
 void topmostButton(HWND window,bool attach);
 bool copyText(HWND window,const std::string& value);
 namespace chips {
