@@ -1,5 +1,6 @@
 #include "client.hpp"
 #include "library.hpp"
+#include "history.hpp"
 #include "json11.hpp"
 #include <chrono>
 #include <fstream>
@@ -98,6 +99,38 @@ void testLibrary(const fs::path& base){
     check(!hasShortcut(ini,"[reaper_explorer]",effects).value_or(true),"ignore caption and stale slots");
     check(hasShortcut(ini,"[reaper_sexplorer]",voiceDir).value_or(false),"SWELL section");
 }
+void testJournal(const fs::path& root){
+    Journal log;
+    auto state=root/"state"/"voice.json";
+    check(log.load(state),"new journal");
+    log.draft="甲：你好！\r\n乙：是我。";log.count=3;log.autoplay=true;
+    std::vector<fs::path> files;
+    for(int i=0;i<5;++i){
+        files.push_back(root/(std::to_string(i)+".mp3"));
+        auto& item=log.records[files.back()];
+        item.batch="456";item.line=i==4?1:i/2+1;item.version=i==4?3:i%2+1;
+        item.favorite=i==1;item.loop=true;item.seconds=2.7;item.percent=46;
+        item.text="rain";item.original="原始描述";
+    }
+    log.pick(files[1]);log.pick(files[2]);log.last=files[1];
+    check(log.nextVersion(files[0])==4,"regeneration number");
+    check(log.save() && log.save(),"replace journal");
+    Journal reload;
+    check(reload.load(state) && reload.draft==log.draft && reload.last==files[1] &&
+          reload.autoplay && reload.count==3,"restore workspace");
+    auto rows=reload.rows(files,true);
+    check(rows.size()==2 && rows.back().versions.size()==3 &&
+          rows.back().selected==files[1] && rows.front().selected==files[2],"per-line picks");
+    check(reload.rows(files,false).size()==5,"independent sound candidates");
+    check(reload.rows(files,true,true).size()==1,"favorites only");
+    reload.records[files[1]].removed=true;
+    check(reload.rows(files,true,true).empty() && reload.rows(files,true).back().selected==files[0],"hidden version");
+    Request req;
+    reload.get(files[2]).apply(req);
+    check(req.text=="rain" && req.seconds==2.7 && req.loop && req.percent==46 && req.key.empty(),"reuse parameters");
+    std::ofstream(state)<<"not JSON";
+    check(!reload.load(state) && !reload.save(),"protect unreadable journal");
+}
 void test(const fs::path& root){
     std::atomic_bool stop{false};
     Request r;
@@ -161,6 +194,7 @@ int main(){
         testConnection();
         if(!fs::create_directory(dir))return 1;
         testLibrary(dir);
+        testJournal(dir);
         test(dir);
         fs::remove_all(dir);
         std::cout<<"Offline generation tests passed\n";

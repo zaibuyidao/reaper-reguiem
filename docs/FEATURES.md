@@ -136,20 +136,35 @@ In **Requiem → AI → AI settings...**, enter your ElevenLabs API key once and
 
 Open either window from **Requiem → AI** or the **Main** or **Media Explorer** Actions list.
 
-- **AI sound generation** takes a description. Set **Duration** to **Auto**, a number of seconds or **Time selection** (0.5–30 seconds). **Loop** requests a seamless loop. **More** exposes prompt influence and optional polishing. Polishing sends the description to the text provider first and shows the revised text in the editor.
-- **AI voice generation** loads your available voices. Select a voice and speed, then type the exact script. Under **More**, change the model or stability, or refresh the voice list. The script skips polishing and translation.
+- **AI sound generation** takes a description. Set **Duration** to **Auto**, a number of seconds or **Time selection** (0.5–30 seconds). **Loop** requests a seamless loop. **More** exposes prompt influence and optional polishing. Choose one to five candidates next to **Loop**. Each gets a separate waveform. When polishing is enabled, all candidates share one revision from the text provider.
+- **AI voice generation** loads your available voices. Select a voice and model under the editor. **More** shows stability and speed when applicable. The arrow next to **Generate** offers **Refresh voices**. The script skips polishing and translation.
 
 Press **Enter** for a new line or **Ctrl+Enter** (**Cmd+Enter** on macOS) to generate. Generation sends the text to ElevenLabs and can use credits. **Stop** or **Esc** cancels the local request. A submitted job can still incur charges.
 
-Each window keeps its own local history, newest first. Three rows are visible by default. Scroll for older results or make the window taller to see more. Each window remembers its size.
+Each window has its own history with the newest batch on top and three rows visible by default. Resize to see more. Use the arrow next to **Generate** to enable automatic preview after generation. This is off by default. Right-click a row to regenerate with its saved settings or load its original text and settings for editing. Regenerating a sound reuses the final prompt, including any previous polishing.
 
-Click a row’s play button to preview it or click its waveform to seek. After selecting a row, use **Up** and **Down** to change versions and **Space** to play or pause. Drag a waveform into the arrangement or use the insert menu for the current track, a new track or a new take on each selected item. The save button exports a copy.
+- Click the star to favorite the current version. Toggle **Favorites only** in the counter menu. **Remove version from history** keeps the audio file on disk. **Restore removed versions** restores hidden entries for this tool.
+- Each window remembers its size, draft and selections. Scripts, prompts, casting and generation parameters are stored locally in plain text under `Requiem/Data/ElevenLabs` in the REAPER resource folder and in REAPER extension settings. The history excludes API keys. Older files without prompts and settings still support preview, reveal and insertion.
+
+Click a row’s play button to preview it or click its waveform to seek. After selecting a row, use **Up** and **Down** to change rows, **Left** and **Right** to audition alternate versions of the same cue and **Space** to play or pause. Drag a waveform into the arrangement or use the insert menu for the current track, a new track or a new take on each selected item. The save button exports a copy.
 
 - Set **AI settings → ElevenLabs → Save folder** by typing a path or browsing. **Default** restores `Requiem/ElevenLabs` under the REAPER resource folder. Effects go into `Sound Effects` and voiceovers into `Voice`.
 - To add the shared folder to Media Explorer’s native shortcuts, check **Add folder to Media Explorer shortcuts** and click **OK**. This preference is saved. While enabled, changing the output folder adds a shortcut for the new folder. Clearing the checkbox leaves existing shortcuts in Media Explorer.
 - Click the folder icon to show the selected file in Media Explorer. Right-click a row or click the version counter to browse the current output folder or refresh history.
 
 Changing the folder applies to future generations. History also reads previous locations and the legacy `Requiem/Data/Generated` folders. Existing files stay in place. Projects can reference these files, so copy the media into the project before moving or deleting the originals.
+
+#### Voice scripts and batch generation
+
+Open **AI voice generation**. The default is one version of the whole script in the selected voice. Type your lines or use **Import** to replace the editor contents.
+
+- **Import** accepts UTF-8 TXT, CSV and SRT up to 1 MB. Use a CSV header such as `role,text,start`. The role and start columns are optional. Enter seconds or `HH:MM:SS.mmm` for start times. **Selected REAPER regions** reads the names and starts of selected regions in chronological order on REAPER versions with region selection APIs. Use **By line** for timed scripts and give each line a start time.
+- **Roles** recognizes prefixes such as `Mira: Who's there?` or `阿远：别怕。`. Choose a role, then a voice. Unassigned roles use the main voice. Timing and speaker prefixes are excluded from speech. The window remembers role assignments, mode and version count. Speaker changes within a single scene use the Eleven v3 or v4 dialogue endpoint.
+- **Tags** inserts emotions, delivery cues and reactions such as `[whispers]`, `[nervous]` or `[sighs]` at the caret. On Windows, you can also right-click the editor. **AI auto-tag script** sends untagged lines to the text provider in AI settings and may incur charges. The plugin adds validated tags locally and skips lines that already contain tags. Edit the result before generating. Adding tags via these commands switches older models to Eleven v3.
+- **Mode** groups the entire script, individual lines or paragraphs separated by blank lines. Set **Versions** from 1 to 5 per cue. Check the request count before starting. Three cues with three versions make nine sequential requests and nine local files. Stopping or encountering an error leaves completed files in history.
+- **Compare versions** directly in each row. Click **V1**, **V2** and so on to audition and remember a choice. Beyond five versions, the last button opens the full list. Right-click **Regenerate this cue** to add a version with the saved performance settings. **Regenerate cue … from edited script** reads that cue number from the current editor and grouping mode, keeping the original start time.
+- **Insert picks** sequences one chosen version per cue from this batch. **Timed picks** places the choices at subtitle or region starts. With favorites filtering enabled, batch commands use only the filtered results. When inserting multiple takes, each chosen version becomes the active take.
+- **Insert a batch** by selecting a destination track and a file from that batch. Choose **Sequence** for all versions in cue order from the edit cursor, **Takes** for one item per cue with alternate takes, or **Timed** to align those items to imported starts. Click the main button to insert. One undo removes the whole insertion. Timed items keep their audio lengths and may overlap. Batch grouping depends on the local files and their original names.
 
 ### Polish sound descriptions
 

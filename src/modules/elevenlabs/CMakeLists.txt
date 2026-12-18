@@ -17,7 +17,7 @@ endforeach()
 if(NOT generators)
   return()
 endif()
-add_library(elevenlabs STATIC client.cpp library.cpp)
+add_library(elevenlabs STATIC client.cpp library.cpp history.cpp)
 target_include_directories(elevenlabs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${REQUIEM_JSON11_DIR})
 target_link_libraries(elevenlabs PUBLIC search_translation)
 set_target_properties(elevenlabs PROPERTIES POSITION_INDEPENDENT_CODE ON

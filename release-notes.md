@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.36
+
+- Both ElevenLabs windows now show prompt summaries and support favorites, reversible history removal, automatic preview and parameter reuse. Generate up to five sound candidates at once.
+- Compare voice versions within each cue, redo a single line, restore drafts and choices, and insert the selected performances together.
+- **AI voice generation** now supports Eleven v3 and v4, manual and AI-assisted audio tags, voice assignments and multi-speaker dialogue. Generate one to five versions of a whole script, each line or each paragraph.
+- Import TXT, CSV, SRT or selected REAPER regions. Insert a batch in sequence on the selected track, group versions as takes or place them at subtitle and region start times.
+
 ## 0.0.35
 
 - Both ElevenLabs windows now show a scrolling history of local waveforms, newest first. Three rows are visible by default. Resize each window to compare more versions. The window remembers its size.
