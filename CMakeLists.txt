@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS release")
 endif()
-project(Requiem VERSION 0.0.36 LANGUAGES C CXX)
+project(Requiem VERSION 0.0.37 LANGUAGES C CXX)
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Requiem requires a 64-bit build")
 endif()
@@ -19,7 +19,31 @@ target_compile_definitions(ucs_reader PRIVATE MINIZ_NO_STDIO MINIZ_NO_TIME
 set_target_properties(ucs_reader PROPERTIES POSITION_INDEPENDENT_CODE ON
     C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(requiem MODULE src/core/plugin.cpp ${M}/silence.cpp ${M}/audition.cpp ${M}/artwork.cpp ${M}/artwork_store.cpp ${M}/artwork_index.cpp ${M}/artwork_menu.cpp
+add_library(requiem MODULE src/core/plugin.cpp src/modules/registry.cpp)
+target_include_directories(requiem PRIVATE src)
+
+option(REQUIEM_ENABLE_ADVANCED_SOLO "Build hold-to-solo actions" ON)
+option(REQUIEM_ENABLE_MIDI_VELOCITY "Build the default MIDI note velocity action" ON)
+option(REQUIEM_ENABLE_MIDI_EDITORS "Build additional native MIDI editor windows" ON)
+option(REQUIEM_TEST_CORE "Test the module lifecycle and actions with a mock host" OFF)
+if(REQUIEM_TEST_CORE)
+  enable_testing()
+  add_executable(module_tests src/core/tests.cpp src/core/plugin.cpp)
+  target_include_directories(module_tests PRIVATE src)
+  target_include_directories(module_tests SYSTEM PRIVATE vendor/reaper-sdk)
+  target_compile_definitions(module_tests PRIVATE SWELL_PROVIDED_BY_APP NOMINMAX)
+  add_test(NAME module_lifecycle COMMAND module_tests)
+endif()
+
+foreach(module IN ITEMS advanced_solo midi_velocity midi_editors)
+  string(TOUPPER "${module}" feature)
+  if(REQUIEM_ENABLE_${feature})
+    add_subdirectory(src/modules/${module})
+    target_compile_definitions(requiem PRIVATE REQUIEM_ENABLE_${feature}=1)
+  endif()
+endforeach()
+
+target_sources(requiem PRIVATE ${M}/lifecycle.cpp ${M}/silence.cpp ${M}/audition.cpp ${M}/artwork.cpp ${M}/artwork_store.cpp ${M}/artwork_index.cpp ${M}/artwork_menu.cpp
     ${M}/preview_panel.cpp ${M}/radar_overview.cpp ${M}/preview_path.cpp ${M}/search_tags.cpp ${M}/sidebar.cpp ${M}/right_sidebar.cpp ${M}/metadata_panel.cpp
     ${M}/waveform_mask.cpp ${M}/ucs_columns.cpp ${M}/ucs_menu.cpp)
 option(REQUIEM_ENABLE_SIMILARITY "Build the Similarity tab and local CLAP worker" ON)

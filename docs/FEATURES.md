@@ -2,6 +2,23 @@
 
 English · [简体中文](FEATURES.zh-CN.md) · [Back to README](../README.md)
 
+## Arrange and MIDI actions
+
+Choose the section in REAPER's Action List and search for `Requiem:`. All four actions work with Media Explorer closed.
+
+| Section | Action | Usage |
+| --- | --- | --- |
+| Main | Requiem: Hold solo item under mouse cursor | Preview selected items from the mouse position. With no selection, preview the item under the pointer or the track beneath an empty area. |
+| Main | Requiem: Hold solo item from first selected item | Preview all selected items from the earliest selected item's start. |
+| MIDI Editor | Requiem: Set default MIDI note velocity... | Enter a whole number from 1 to 127 for new notes. |
+| Main | Requiem: Open additional MIDI editor window | Select one MIDI item in the arrange view or focus the target take's editor. Run the action once per additional floating window. |
+
+Bind each solo action to a shortcut. Hold to listen and release to stop. Requiem restores the previous track solos, item mutes and edit cursor position.
+
+Requiem saves the velocity in `Requiem/requiem.ini` under the REAPER resource directory. The editor keeps its own value until you set a default. The active editor receives the new value immediately. Other MIDI items receive it once on first activation per project load. On macOS and Linux, the host must support writing this setting.
+
+Additional windows share the same take's MIDI events. Move, resize and close each independently and switch between piano roll, event list and notation views. Requiem skips window creation on incompatible host builds.
+
 ## Finding the Requiem menu
 
 Open Media Explorer in REAPER and switch to the details view. Look for **Requiem** next to **Options**. On Windows, press **Alt + R** to open the menu.

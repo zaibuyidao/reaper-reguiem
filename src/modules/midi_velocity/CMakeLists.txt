@@ -1,0 +1,6 @@
+target_sources(requiem PRIVATE midi_velocity.cpp)
+if(WIN32)
+  target_sources(requiem PRIVATE platform_win.cpp)
+else()
+  target_sources(requiem PRIVATE platform_posix.cpp)
+endif()

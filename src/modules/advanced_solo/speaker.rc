@@ -1,0 +1,2 @@
+#include "resource.h"
+IDC_REQUIEM_SOLO_SPEAKER CURSOR "speaker.cur"

@@ -1,0 +1,18 @@
+target_sources(requiem PRIVATE advanced_solo.cpp)
+if(WIN32)
+  target_sources(requiem PRIVATE input_win.cpp speaker.rc)
+  set_property(SOURCE speaker.rc TARGET_DIRECTORY requiem APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
+elseif(APPLE)
+  target_sources(requiem PRIVATE input_mac.cpp)
+  target_link_libraries(requiem PRIVATE "-framework CoreGraphics" objc)
+else()
+  target_sources(requiem PRIVATE input_linux.cpp)
+endif()
+
+if(REQUIEM_TEST_CORE)
+  add_executable(advanced_solo_tests tests.cpp advanced_solo.cpp)
+  target_include_directories(advanced_solo_tests SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/vendor/reaper-sdk")
+  target_compile_definitions(advanced_solo_tests PRIVATE SWELL_PROVIDED_BY_APP NOMINMAX)
+  add_test(NAME advanced_solo COMMAND advanced_solo_tests)
+endif()

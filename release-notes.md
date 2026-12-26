@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.37
+
+- Added two hold-to-solo actions for auditioning from the pointer or the earliest selected item.
+- Added actions to set the default MIDI note velocity and open additional native MIDI editor windows for a take. Find all four actions by searching for `Requiem:` in the Action List.
+- Requiem now manages module startup, timer callbacks and shutdown in one place. Existing Media Explorer features and AI actions keep their settings and command IDs.
+- If startup fails, Requiem releases partially initialized resources and shuts down started modules in reverse order. Optional modules can fail without preventing the rest of the extension from loading.
+
 ## 0.0.36
 
 - Both ElevenLabs windows now show prompt summaries and support favorites, reversible history removal, automatic preview and parameter reuse. Generate up to five sound candidates at once.

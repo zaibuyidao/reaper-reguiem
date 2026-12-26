@@ -14,6 +14,7 @@ Requiem 是一款 REAPER 原生扩展，可直接在媒体资源管理器（Medi
 - 通过 **AI sound generation** 和 **AI voice generation** 分别生成音效和配音。在 **AI settings** 填写一个共用的 ElevenLabs API Key，即可试听不同版本并将音频插入工程。
 - 试听时跳过静音，将独立音频片段拖入编排视图。
 - 调整文件列表行高，以及文件列表和侧栏的文字大小。
+- 在编排视图按住快捷键临时独奏，设置新 MIDI 音符的默认力度，或为同一 Take 打开多个原生 MIDI 编辑器窗口。
 
 [功能介绍](docs/FEATURES.zh-CN.md) · [更新日志](release-notes.zh-CN.md)
 
@@ -35,7 +36,7 @@ macOS 版本采用临时签名，未经 Apple 公证。Linux 版本需要 GdkPix
 
 ## 从源码构建
 
-需要 CMake 3.20 或更高版本和支持 C++17 的工具链。Windows 使用 MSVC x64，macOS 使用 Xcode Command Line Tools，Linux 使用 GCC 或 Clang。仓库已包含所需的 REAPER SDK 和 SWELL 文件。
+需要 CMake 3.20 或更高版本。原生 MIDI 多窗口模块使用 C++20，其余模块使用 C++17。Windows 使用 MSVC x64，macOS 使用 Xcode Command Line Tools，Linux 使用 GCC 或 Clang。仓库已包含所需的 REAPER SDK 和 SWELL 文件。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

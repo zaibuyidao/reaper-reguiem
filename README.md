@@ -14,6 +14,7 @@ Requiem is a native REAPER extension for browsing, previewing, and arranging aud
 - Translate on demand in the main search box or Similarity. Search with the translation alone or append it to the original text.
 - Skip silence during preview and drag individual audio segments into the arrange view.
 - Adjust the file list row height and the text size of the file list and sidebar.
+- Hold a shortcut to solo items, set the default velocity for new MIDI notes or open additional native MIDI editor windows for the same take.
 
 [Feature guide](docs/FEATURES.md) · [Release notes](release-notes.md)
 
@@ -35,7 +36,7 @@ macOS builds use ad hoc signing and have no Apple notarization. On Linux, cover 
 
 ## Build from source
 
-Use CMake 3.20 or later and a C++17 toolchain. Use MSVC x64 on Windows, Xcode Command Line Tools on macOS, or GCC or Clang on Linux. The repository includes the required REAPER SDK and SWELL files.
+Use CMake 3.20 or later. The native MIDI editor module requires C++20. The other modules use C++17. Use MSVC x64 on Windows, Xcode Command Line Tools on macOS, or GCC or Clang on Linux. The repository includes the required REAPER SDK and SWELL files.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -2,6 +2,23 @@
 
 [English](FEATURES.md) · 简体中文 · [返回项目主页](../README.zh-CN.md)
 
+## 编排与 MIDI 动作
+
+在 REAPER 的动作列表中选择相应分区，搜索 `Requiem:`。使用这四个动作时无需打开媒体资源管理器。
+
+| 分区 | 动作 | 用法 |
+| --- | --- | --- |
+| Main | Requiem: Hold solo item under mouse cursor | 从鼠标位置试听选中的对象。没有选中对象时，试听鼠标下的对象，指向轨道空白处时试听该轨道。 |
+| Main | Requiem: Hold solo item from first selected item | 从时间线上最早选中的对象起点开始，试听所有选中对象。 |
+| MIDI Editor | Requiem: Set default MIDI note velocity... | 输入 1～127 的整数，设置新音符的默认力度。 |
+| Main | Requiem: Open additional MIDI editor window | 在编排视图选中一个 MIDI 对象，或激活目标 Take 的编辑器。每执行一次就新增一个浮动窗口。 |
+
+给独奏动作绑定快捷键，按住试听，松开停止。原来的轨道独奏、对象静音和编辑光标位置会恢复。
+
+默认力度保存在 REAPER 资源目录下的 `Requiem/requiem.ini`。未设置时使用编辑器当前的力度。保存后，当前编辑器立即应用新值，其他 MIDI 对象在本次工程加载后首次激活时应用一次。macOS 和 Linux 需要宿主允许写入该设置。
+
+附加窗口共享同一 Take 的 MIDI 事件，可分别显示钢琴卷帘、事件列表和五线谱。窗口可独立移动、缩放和关闭。宿主版本不兼容时，Requiem 会停止创建附加窗口。
+
 ## 打开 Requiem 菜单
 
 在 REAPER 中打开媒体资源管理器（Media Explorer），切换到详情视图。**Requiem** 菜单位于 **Options** 旁边。在 Windows 上也可按 **Alt + R** 打开菜单。
