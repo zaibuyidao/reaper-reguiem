@@ -23,6 +23,10 @@ void* (*get)(const char*);
 void (*save)(const char*,const char*,const char*,bool);
 std::string python;
 preview_register_t preview{};
+// The audio source outlives the active tab's reference list. The card index
+// is only meaningful while the matching list is on screen.
+Reference playingRef;
+bool bindPreview{};
 double (*sliderToDb)(double){};
 double previewGain(){
     // The native fader works even before the Explorer has loaded a file.
@@ -248,11 +252,13 @@ void Panel::search(){
     index(scope=="*"?"indexed":"query",scope);
 }
 void Panel::stopPlayback(){
-    if(playing<0)return;
+    if(!preview.src)return;
     auto stop=(int(*)(preview_register_t*))get("StopPreview");
     if(!paused && stop)stop(&preview);
     delete preview.src;
     preview.src=nullptr;
+    playingRef={};
+    bindPreview=false;
     playing=-1;
     paused=false;
     elapsed=duration=0;
@@ -279,6 +285,7 @@ void Panel::togglePlayback(int i,std::optional<double> seek){
         stopPlayback();
         preview.src=create(silence::utf8(ref.file).c_str(),false);
         if(!preview.src)return;
+        playingRef=ref;
         double end=preview.src->GetLength();
         if(ref.end>ref.start)end=std::min(ref.end,end);
         duration=end-ref.start;
@@ -327,12 +334,23 @@ void init(reaper_plugin_info_t* info,const char* path,requiem::RowResolver& reso
 void update(HWND explorer){
     pane.owner=explorer;
     if constexpr(translate::available)checkTranslation();
-    if(pane.playing>=0 && !pane.paused){
-        const double elapsed=syncPreview()-pane.refs[pane.playing].start;
+    if(bindPreview && pane.window && IsWindowVisible(pane.window)){
+        bindPreview=false;
+        for(int i=0;i<int(pane.refs.size());++i){
+            auto& ref=pane.refs[i];
+            if(ref.file==playingRef.file && ref.start==playingRef.start && ref.end==playingRef.end){
+                pane.playing=i;
+                pane.redrawTransport();
+                break;
+            }
+        }
+    }
+    if(preview.src && !pane.paused){
+        const double elapsed=syncPreview()-playingRef.start;
         if(elapsed>=pane.duration)pane.stopPlayback();
         else if(elapsed>=pane.elapsed+.02){
             pane.elapsed=elapsed;
-            pane.redrawTransport();
+            if(pane.playing>=0)pane.redrawTransport();
         }
     }
     if(results::switching())return;
@@ -387,7 +405,8 @@ void capture(State& state,std::wstring& location,std::wstring& address){
 void suspend(){
     translate::cancel(translate::Field::similarity);
     pythonCheck.probe.stop();
-    pane.stopPlayback();
+    pane.playing=-1;
+    pane.wavePressed=false;
     pane.reweightAt={};
     pending.clear();
     if(pane.worker.busy && !setupRunning && (request.find("query")==0 ||
@@ -400,6 +419,7 @@ void suspend(){
 }
 bool restore(const State& state,const std::wstring& location,const std::wstring& address){
     static_cast<SearchState&>(pane)=state;
+    bindPreview=preview.src!=nullptr;
     bool displayed=results::restore(state.result,location,address);
     if(displayed)pane.message=std::to_string(state.result->scores.size())+" matches";
     restoreControls(state.draft);

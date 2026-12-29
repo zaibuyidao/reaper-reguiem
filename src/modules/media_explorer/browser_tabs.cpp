@@ -35,6 +35,13 @@ strip::Tooltip tooltip{};
 std::future<bool> writing;
 Clock::time_point checkpoint{},nextRead{};
 bool switching{};
+// REAPER treats programmatic list selections as preview requests. Only
+// silence notifications emitted by our writes, never user input between ticks.
+struct RestoreScope {
+    bool previous=switching;
+    RestoreScope(){switching=true;}
+    ~RestoreScope(){switching=previous;}
+};
 struct Startup {
     Clock::time_point after{},deadline{};
     std::wstring location;
@@ -50,13 +57,9 @@ struct Startup {
         return !location.empty() && now>=after;
     }
 } startup;
-#ifdef __APPLE__
-// On macOS the search field changes immediately, but REAPER can keep the
+// The search field changes immediately, but REAPER can keep the
 // previous results for another 250 ms, even with the same first filename.
-constexpr auto selectionDelay=350ms, retryDelay=350ms;
-#else
-constexpr auto selectionDelay=150ms, retryDelay=100ms;
-#endif
+constexpr auto selectionDelay=350ms;
 struct Pending {
     Clock::time_point after{},deadline{};
     std::wstring location;
@@ -103,11 +106,8 @@ void capture(bool full){
     similarity::capture(tab.similar,tab.location,tab.address);
     if(!tab.similar.result && (full || oldLocation!=location || oldResult))
         tab.address=rows->address();
-#ifdef __APPLE__
     // A new selection made during the delayed refresh takes precedence.
-    if(full && loading && ListView_GetSelectedCount(list)>0)loading=false;
-#endif
-    if(full && !loading){
+    if(full && (!loading || ListView_GetSelectedCount(list)>0)){
         tab.sort=sortOrder(list);
         tab.top=std::max(0,int(ListView_GetTopIndex(list)));
         tab.selected.clear();
@@ -129,6 +129,7 @@ void capture(bool full){
 }
 void restoreSelection(){
     if(!pending.active || Clock::now()<pending.after)return;
+    RestoreScope restoring;
     auto& tab=pages.active();
     if(rows->location()!=pending.location){pending={};return;}
     // Some native directory changes clear the search one tick later.
@@ -136,29 +137,27 @@ void restoreSelection(){
         if(pending.retry && rows->search().empty()){
             pending.retry=false;
             search_tags::restore(owner,tab.search);
-            pending.after=Clock::now()+retryDelay;
+            pending.after=Clock::now()+selectionDelay;
             return;
         }
         pending={};
         return;
     }
+    if(ListView_GetSelectedCount(list)>0){pending={};return;}
     int count=ListView_GetItemCount(list);
     int needed=tab.selected.empty()?tab.top:std::max(tab.top,tab.selected.back().index);
     auto now=Clock::now();
     if(now<pending.deadline){
-        if(tab.selectAll>count || ((!tab.selected.empty() || tab.top) && count<=needed))return;
-#ifdef __APPLE__
-        if(ListView_GetSelectedCount(list)>0){pending={};return;}
+        if((!tab.selected.empty() || tab.top) && count<=needed)return;
         // A slow search can still show a full list of unrelated files.
         if((tab.selectAll && tab.selectAll!=count) || (!tab.selected.empty() &&
            rows->rowName(tab.selected.front().index)!=tab.selected.front().name)){
             pending.after=now+50ms;
             return;
         }
-#endif
     }
     pending={};
-    if(!count || ListView_GetSelectedCount(list)>0)return;
+    if(!count)return;
     if(tab.selectAll==count)ListView_SetItemState(list,-1,LVIS_SELECTED,LVIS_SELECTED);
     // Avoid selecting an unrelated file after a database has changed.
     bool focus=true;
@@ -211,7 +210,7 @@ void highlightDatabase(const Tab& tab){
 #endif
 void activate(bool initial=false){
     startup={};
-    switching=true;
+    RestoreScope restoring;
     pending={};
     auto& tab=pages.active();
     preview_path::cancelNavigation();
@@ -237,7 +236,6 @@ void activate(bool initial=false){
     auto now=Clock::now();
     pending={now+selectionDelay,now+3s,rows->location(),true,before!=rows->location()};
     if(!initial)SetFocus(list);
-    switching=false;
     changed();
 }
 bool valid(int index){return owner && !switching && index>=0 && index<int(pages.tabs.size());}
@@ -359,6 +357,7 @@ void init(reaper_plugin_info_t* host,const char* path,requiem::RowResolver& reso
     tooltip=reinterpret_cast<strip::Tooltip>(host->GetFunc("TrackCtl_SetToolTip"));
 }
 bool enabled(){return useTabs;}
+bool restoringSelection(){return switching;}
 void update(HWND explorer){
     if(!useTabs || switching || !explorer)return;
     if(owner!=explorer){

@@ -51,7 +51,7 @@ void Panel::select(int i,bool ctrl,bool shift){
     search();
 }
 void Panel::remove(int i){
-    if(i<0 || i==playing)stopPlayback();
+    if(playing>=0 && (i<0 || i==playing))stopPlayback();
     else if(i<playing)--playing;
     bool changed=i<0 || refs[i].selected;
     if(i<0){clearPrompt();refs.clear();}

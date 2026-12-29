@@ -862,7 +862,8 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_NOTIFY && l){
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(!changing && hdr->hwndFrom==list && hdr->code==LVN_COLUMNCLICK)right_sidebar::invalidateRows();
-        if(resolver.readingMetadata() && hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED))return 0;
+        if(hdr->hwndFrom==list && (hdr->code==LVN_ITEMCHANGED || hdr->code==LVN_ODSTATECHANGED) &&
+           (resolver.readingMetadata() || browser_tabs::restoringSelection()))return 0;
     }
     if (m==WM_NOTIFY && l && (anyColumn() || sizes::paintFont() || fileGrid) && !changing) {
         auto* hdr=reinterpret_cast<NMHDR*>(l);

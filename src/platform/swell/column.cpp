@@ -359,7 +359,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
 #endif
     if(msg==WM_NOTIFY && l && ((NMHDR*)l)->hwndFrom==list && ((NMHDR*)l)->code==LVN_COLUMNCLICK)
         right_sidebar::invalidateRows();
-    if(msg==WM_NOTIFY && l && rows.readingMetadata()){
+    if(msg==WM_NOTIFY && l && (rows.readingMetadata() || browser_tabs::restoringSelection())){
         auto hdr=(NMHDR*)l;
         if(hdr->hwndFrom==list && hdr->code==LVN_ITEMCHANGED)return 0;
     }

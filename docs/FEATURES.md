@@ -35,7 +35,9 @@ Hover over a shortened title to see its full text. Drag a tab left or right to r
 
 Right-click to move a tab or close other tabs, tabs to the right, or other tabs using the same database. Choose **Rename Tab...** to give a tab a project name. Leave it blank to restore the automatic title.
 
-Each tab keeps its location, search tags and lock, file selection, scroll position and PeekTree, UCS or Similarity view. UCS remembers the filter, expanded categories and selection. Similarity remembers the reference paths, description, search options and completed matches. Switching tabs stops reference playback and cancels unfinished similarity queries.
+Each tab keeps its location, search tags and lock, file selection, scroll position and PeekTree, UCS or Similarity view. UCS remembers the filter, expanded categories and selection. Similarity remembers the reference paths, description, search options and completed matches. Switching tabs cancels unfinished similarity queries.
+
+Enabling, restoring or switching tabs restores the list selection without replacing the current waveform. Playing audio continues, and paused or stopped previews stay in place. Similarity reference audio also keeps its playback state. Clicking a file still follows your Media Explorer preview settings.
 
 With tabs enabled, reopening Media Explorer restores the tabs in order and selects the last active one. The session file `Requiem/Data/MediaExplorerTabs.json` in the REAPER resource directory contains paths, searches and result lists. Auditioning network media still requires access to the original files.
 

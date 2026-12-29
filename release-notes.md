@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.39
+
+- Fixed unwanted playback and waveform changes when enabling, restoring or switching tabs. Playing audio continues and paused or stopped previews stay in place. Clicking a file still follows your Media Explorer preview settings.
+- Similarity reference audio keeps playing or stays paused across tab switches. Return to the original tab to control the same clip.
+
 ## 0.0.38
 
 - Turn on **Requiem → Enable Tabs** to show tabs above the Media Explorer file list. Tabs are off by default. Turning them off saves the session and keeps the current view open.
