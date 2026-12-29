@@ -190,6 +190,7 @@ void clearPrompt(){
     translate::cancel(field);
     controls.suppliedText.clear();
     pane.prompt.clear();
+    pane.restoredDraft.reset();
     if(!pane.window)return;
 #ifdef _WIN32
     SetWindowTextW(controls.description,L"");
@@ -210,7 +211,8 @@ void createControls(){
     c.match=child(Match);
     c.search=child(Search,"Audio search");
     c.setup=child(Setup,"Setup");
-    c.description=child(Description,pane.prompt.c_str());
+    const auto& initial=pane.restoredDraft?*pane.restoredDraft:pane.prompt;
+    c.description=child(Description,initial.c_str());
     c.textSearch=child(TextSearch,pane.combine?"Search both":"Text search");
     c.combine=child(Combine,"Combine audio and text");
     c.balance=child(Balance);
@@ -223,9 +225,10 @@ void createControls(){
     SendMessageW(c.description,EM_SETLIMITTEXT,1023,0);
     SendMessageW(c.description,EM_SETCUEBANNER,FALSE,LPARAM(L"Describe a sound in English"));
 #else
-    SetWindowText(c.description,pane.prompt.c_str());
+    SetWindowText(c.description,initial.c_str());
     sidebar::watchSearchEdit(c.description,enterText);
 #endif
+    pane.restoredDraft.reset();
     c.choices=databaseChoices();
     for(int i=0;i<4;++i){
         appendChoice(c.top,"Top "+std::to_string(limits[i]));
@@ -234,6 +237,27 @@ void createControls(){
     appendChoice(c.match,"Match any");
     appendChoice(c.match,"Match all");
     SendMessage(c.match,CB_SETCURSEL,pane.matchAll,0);
+}
+std::string draftText(){
+    if(pane.window && IsWindow(controls.description))return description();
+    return pane.restoredDraft?*pane.restoredDraft:pane.prompt;
+}
+void restoreControls(const std::string& draft){
+    if(!pane.window){pane.restoredDraft=draft;return;}
+    auto& c=controls;
+    c.suppliedText.clear();
+#ifdef _WIN32
+    SetWindowTextW(c.description,audition::decode(draft.c_str()).c_str());
+#else
+    SetWindowText(c.description,draft.c_str());
+#endif
+    CheckDlgButton(pane.window,Combine,pane.combine?BST_CHECKED:BST_UNCHECKED);
+    SendMessage(c.balance,TBM_SETPOS,TRUE,pane.textWeight);
+    for(int i=0;i<4;++i)if(pane.limit==limits[i])SendMessage(c.top,CB_SETCURSEL,i,0);
+    SendMessage(c.match,CB_SETCURSEL,pane.matchAll,0);
+    c.choices=databaseChoices();
+    c.width=-1;
+    pane.redraw();
 }
 void syncControls(){
     if(!pane.window)return;

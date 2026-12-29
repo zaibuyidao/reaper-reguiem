@@ -6,6 +6,9 @@ namespace requiem { class RowResolver; }
 namespace media::ucs { struct Category; struct SubCategory; }
 
 namespace media::search_tags {
+struct State;
+State capture();
+void restore(HWND explorer,const State& state);
 inline constexpr char menuLabel[]="Enable search tags and lock";
 bool enabled();
 bool filteringUcs();
@@ -13,7 +16,8 @@ std::wstring galleryFilter();
 void toggleEnabled(HWND explorer);
 void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver);
 void update(HWND explorer);
-void relayout();
+void setListInset(int (*reserve)(HWND explorer,RECT area,int bar));
+void relayout(HWND explorer=nullptr);
 bool command(WPARAM command);
 void submitted();
 #ifdef REQUIEM_ENABLE_AI_TOOLS

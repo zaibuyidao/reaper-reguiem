@@ -48,7 +48,7 @@ double syncPreview(){
 #endif
     return position;
 }
-bool setupRunning{},discard{};
+bool setupRunning{},discard{},cancelledBySwitch{};
 std::string pending,request;
 std::wstring launchLocation;
 Clock::time_point nextPoll;
@@ -157,7 +157,9 @@ struct PythonCheck {
 } pythonCheck;
 void start(std::string text){
     if(pane.worker.busy){
-        if(!setupRunning && (request.find("query")==0 || request.find("indexed")==0 || request.find("confirmed")==0))cancel();
+        // A query cancelled by a tab switch no longer owns the next request.
+        if(cancelledBySwitch)launchLocation=rows->location();
+        else if(!setupRunning && (request.find("query")==0 || request.find("indexed")==0 || request.find("confirmed")==0))cancel();
         pending=std::move(text);
         return;
     }
@@ -353,7 +355,8 @@ void update(HWND explorer){
     if(setupRunning)pane.worker.stop();
     setupRunning=false;
     auto tab=result.find('\t');
-    pane.message=result.substr(tab+1);
+    if(!cancelledBySwitch)pane.message=result.substr(tab+1);
+    cancelledBySwitch=false;
     if(!discard && (result=="setup" || result=="setup_text")){
         pane.worker.stop();
         if(rows->location()!=launchLocation){pane.message.clear();pane.redraw();return;}
@@ -375,6 +378,37 @@ void update(HWND explorer){
         if(launchLocation==rows->location())start(next);
     }
     pane.redraw();
+}
+void capture(State& state,std::wstring& location,std::wstring& address){
+    static_cast<SearchState&>(state)=static_cast<const SearchState&>(pane);
+    state.draft=draftText();
+    state.result=results::capture(location,address);
+}
+void suspend(){
+    translate::cancel(translate::Field::similarity);
+    pythonCheck.probe.stop();
+    pane.stopPlayback();
+    pane.reweightAt={};
+    pending.clear();
+    if(pane.worker.busy && !setupRunning && (request.find("query")==0 ||
+       request.find("indexed")==0 || request.find("confirmed")==0)){
+        cancel();
+        cancelledBySwitch=true;
+    }
+    results::suspend();
+    pane.message.clear();
+}
+bool restore(const State& state,const std::wstring& location,const std::wstring& address){
+    static_cast<SearchState&>(pane)=state;
+    bool displayed=results::restore(state.result,location,address);
+    if(displayed)pane.message=std::to_string(state.result->scores.size())+" matches";
+    restoreControls(state.draft);
+    return displayed;
+}
+void finishSwitch(){results::finishSwitch();}
+void releaseTabs(){
+    pane.restoredDraft.reset();
+    results::releaseTabs();
 }
 void detach(){
     translate::cancel(translate::Field::similarity);

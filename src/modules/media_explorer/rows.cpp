@@ -154,7 +154,7 @@ bool plainFile(std::string_view tail) {
     return (count==3 || count==4) && fields[1]=="0" && (count==3 || fields[3]=="0");
 }
 using Database=RowResolver::Database;
-std::vector<Database> databases(const std::wstring& resource) {
+std::vector<Database> databases(const std::wstring& resource,bool includeAbsolute=false) {
     std::ifstream ini(nativePath(resource)/"reaper.ini",std::ios::binary);
     // Shortcut order is numeric, including when there are more than ten entries.
     std::map<int,std::string> slots,labels;
@@ -181,7 +181,8 @@ std::vector<Database> databases(const std::wstring& resource) {
     for (auto& slot:slots) {
         if (count>=0 && slot.first>=count) break;
         fs::path name=nativePath(wide(slot.second));
-        if (name.has_parent_path() || !equal(widePath(name.extension()),L".ReaperFileList")) continue;
+        if ((name.has_parent_path() && !(includeAbsolute && name.is_absolute())) ||
+            !equal(widePath(name.extension()),L".ReaperFileList")) continue;
         auto label=labels.find(slot.first);
         result.push_back({widePath(name),label==labels.end()?L"DB: "+widePath(name.stem()):wide(label->second)});
     }
@@ -462,6 +463,21 @@ RowResolver::RowResolver()=default;
 RowResolver::~RowResolver()=default;
 void RowResolver::shutdown() { impl_.reset(); }
 std::wstring RowResolver::location() const {return impl_?title(GetDlgItem(impl_->explorer,1002)):L"";}
+std::wstring RowResolver::rowName(int row) const {return impl_?cell(impl_->list,row,0):L"";}
+std::wstring RowResolver::address() const {
+    auto label=location();
+    if(!impl_ || label.empty() || absolute(std::wstring_view(label)))return label;
+    auto& x=*impl_;
+    if(x.active && equal(x.location,label) && !x.active->sourceFile.empty())
+        return widePath(x.active->sourceFile.filename());
+    // A switch can happen before the worker has indexed even the first row.
+    // Resolve shortcut captions locally without probing the media drive.
+    auto tree=GetDlgItem(x.explorer,1000);
+    int occurrence=tree?selectedOccurrence(tree,selectedShortcut(tree),label):-1;
+    auto file=databaseFile(x.resource,label,databases(x.resource,true),occurrence);
+    if(file.empty())return label;
+    return widePath(file.parent_path()==nativePath(x.resource)/"MediaDB"?file.filename():file);
+}
 std::wstring RowResolver::search() const {return impl_?title(GetDlgItem(impl_->explorer,1015)):L"";}
 void RowResolver::requestDatabase(const std::wstring& file,const std::wstring& origin) {
     if(!impl_)return;

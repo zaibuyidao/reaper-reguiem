@@ -25,6 +25,20 @@ Open Media Explorer in REAPER and switch to the details view. Look for **Requiem
 
 On macOS, undock Media Explorer and give it focus to see the menu at the top of the screen. You can dock it again after changing settings. Requiem leaves REAPER’s main menu and the path bar unchanged when docked.
 
+## Media Explorer tabs
+
+Turn on **Requiem → Enable Tabs** to show the tab strip. This setting is off by default and persists across restarts. Turning it off saves the session once and keeps the current view open. While tabs are off, browsing and restarting Media Explorer leave the saved session untouched. Turn tabs back on to resume it.
+
+Click **+** above the file list to open the current database or folder in a fresh PeekTree tab with no filters. To experiment with the same results, right-click a tab and choose **Duplicate Tab**. Click a tab, use **‹ ›** on the left, or scroll the mouse wheel over the strip to switch. Click **×** or middle-click to close a tab. The last tab stays open.
+
+Hover over a shortened title to see its full text. Drag a tab left or right to reorder it. Requiem saves the new order and keeps the current tab active.
+
+Right-click to move a tab or close other tabs, tabs to the right, or other tabs using the same database. Choose **Rename Tab...** to give a tab a project name. Leave it blank to restore the automatic title.
+
+Each tab keeps its location, search tags and lock, file selection, scroll position and PeekTree, UCS or Similarity view. UCS remembers the filter, expanded categories and selection. Similarity remembers the reference paths, description, search options and completed matches. Switching tabs stops reference playback and cancels unfinished similarity queries.
+
+With tabs enabled, reopening Media Explorer restores the tabs in order and selects the last active one. The session file `Requiem/Data/MediaExplorerTabs.json` in the REAPER resource directory contains paths, searches and result lists. Auditioning network media still requires access to the original files.
+
 ## Sidebar
 
 ### Right sidebar
@@ -33,7 +47,7 @@ Choose **Requiem → Show right sidebar** to open the sidebar. It is off by defa
 
 The sidebar can take up to half the width of Media Explorer. If the left sidebar is wide, the divider stops sooner to keep the file list visible.
 
-Drag the divider all the way to the right to collapse the sidebar without unchecking the menu option. To reopen it, move the pointer to the right edge of the file list and drag left when the horizontal resize cursor appears. Requiem remembers the collapsed state across sessions.
+Double-click the divider on the left edge of the right sidebar to collapse it. Double-click the divider at the right edge of the file list to restore the previous width. You can also drag the divider all the way right to collapse the sidebar or drag left to reopen it. The menu option stays checked, and Requiem remembers the collapsed state across sessions.
 
 #### Metadata
 

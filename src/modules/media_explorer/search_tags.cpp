@@ -4,9 +4,9 @@
 #include <commctrl.h>
 #endif
 #include "search_tags.hpp"
+#include "search_state.hpp"
 #include "search_translation.hpp"
 #include "right_sidebar.hpp"
-#include "search_filter.hpp"
 #include "ucs_reader.hpp"
 #include "preview_io.hpp"
 #include "search_lock.hpp"
@@ -28,6 +28,7 @@ requiem::RowResolver* rows{};
 requiem::RowResolver::ToggleState toggle{};
 int (*theme)(const char*,int){};
 void (*tooltip)(const char*,int,int,bool){};
+int (*listInset)(HWND,RECT,int){};
 HWND owner{},box{},panel{},button{},folderButton{},hot{};
 bool databaseMode{};
 std::wstring scopeLocation;
@@ -204,7 +205,8 @@ RECT bounds(HWND h){
     RECT r{};
     if(!h || !GetWindowRect(h,&r))return {};
     POINT a{r.left,r.top},b{r.right,r.bottom};
-    ScreenToClient(owner,&a);ScreenToClient(owner,&b);
+    auto parent=owner?owner:GetParent(h);
+    ScreenToClient(parent,&a);ScreenToClient(parent,&b);
     return {a.x,std::min(a.y,b.y),b.x,std::max(a.y,b.y)};
 }
 void place(HWND h,const RECT& r){
@@ -234,6 +236,18 @@ struct Pane {
         *this={};
     }
 } tree,list;
+
+// Compose additional rows with the search row in one move from the
+// original native bounds. Only search tags also move the shortcut tree.
+void placeList(HWND explorer,RECT files,RECT search,int height){
+    int inset=height;
+    if(listInset){
+        auto area=files;
+        area.top+=height;
+        inset+=listInset(explorer,area,std::max(20,int(search.bottom-search.top)+2));
+    }
+    list.inset(files,inset);
+}
 
 // REAPER puts either the path combo or the search combo immediately after
 // Refresh. Both icons keep the same slots when the location changes.
@@ -652,6 +666,38 @@ void listenForEnter(bool listen){
 }
 }
 bool enabled(){return featureEnabled;}
+State capture(){
+    State state{active,rows->search(),!scopeLocation.empty(),locked,fresh};
+    if(!featureEnabled)state.filter=parse(state.text);
+    else if((editing || observed!=state.text) && !option(enterOnly))state.filter=editedFilter(state.text);
+    return state;
+}
+void restore(HWND explorer,const State& state){
+    if(!featureEnabled){
+        owner=explorer;
+        box=GetDlgItem(owner,searchId);
+    }
+    if(!box || owner!=explorer)return;
+    translate::cancel(mainField);
+    locked=featureEnabled && state.locked;
+    fresh=locked && state.fresh;
+    selectAfterEnter=refreshScope=reveal=false;
+    scopeLocation.clear();
+    scroll=0;
+    apply(featureEnabled?state.filter:parse(state.text),true,featureEnabled && state.scoped);
+    // With Enter-only search the text being edited can differ from the
+    // committed result list. Restore it without submitting the draft.
+    if(observed!=state.text){
+        applying=true;
+        writeQuery(state.text);
+        applying=false;
+        observed=rows->search();
+        editing=true;
+        changed=Clock::now();
+    }
+    if(button)InvalidateRect(button,nullptr,FALSE);
+    refresh();
+}
 #ifdef REQUIEM_ENABLE_AI_TOOLS
 std::string keywords(){
     auto query=rows->search();
@@ -682,6 +728,7 @@ void toggleEnabled(HWND explorer){
     if(locked)apply({},true);
     else if(!active.path.empty() || !active.ucs.expression.empty() || !active.metadata.label.empty())apply({{},active.search},true);
     detach();
+    if(listInset)relayout(explorer);
 }
 void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
     host=info;
@@ -697,8 +744,22 @@ void init(reaper_plugin_info_t* info,requiem::RowResolver& resolver){
     translate::init(info);
     listenForEnter(featureEnabled);
 }
-void relayout(){
-    if(!panel || arranging)return;
+void setListInset(int (*reserve)(HWND,RECT,int)){
+    listInset=reserve;
+    // Without the search row, only the additional inset moved the list.
+    if(!reserve && !panel)list.restore();
+}
+void relayout(HWND explorer){
+    if(arranging)return;
+    if(!panel){
+        if(!listInset || !explorer)return;
+        arranging=true;
+        auto search=bounds(GetDlgItem(explorer,searchId));
+        auto files=list.native(GetDlgItem(explorer,1001));
+        placeList(explorer,files,search,0);
+        arranging=false;
+        return;
+    }
     arranging=true;
     if(button)slots.layout();
     auto search=bounds(box);
@@ -708,7 +769,7 @@ void relayout(){
     int height=search.bottom-search.top;
     if(!IsWindowVisible(box) || height<=0 || files.bottom-files.top<height*2 ||
        files.top<search.bottom-2 || files.right<=files.left)height=0;
-    list.inset(files,height);
+    placeList(owner,files,search,height);
     tree.inset(side,sidebar?height:0);
     if(height){
         int y=files.top-std::max(0,int(files.top-search.bottom))/2;
@@ -815,6 +876,7 @@ void update(HWND explorer){
     auto input=GetDlgItem(explorer,searchId);
     if(!featureEnabled){
         if(owner && !applying && (owner!=explorer || parse(rows->search()).path!=active.path))detach();
+        if(listInset)relayout(explorer);
         if constexpr(translate::available)if(!applying)checkTranslation(explorer,input);
         return;
     }

@@ -5,6 +5,7 @@
 #include "search_translation.hpp"
 #include "ai_sound_search.hpp"
 #include "sidebar.hpp"
+#include "browser_tabs.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "artwork_menu.hpp"
@@ -175,6 +176,7 @@ void checks(HMENU menu) {
     check(previewPathId,preview_path::enabled);
     check(rightSidebarId,right_sidebar::enabled());
     check(searchTagsId,search_tags::enabled());
+    check(enableTabsId,browser_tabs::enabled());
     check(fileGridId,fileGrid);
     check(toggleSilenceId,skip);
     check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
@@ -214,6 +216,7 @@ HMENU menuItems(){
     add(h,"Play from segment start on click",toggleFromStartId);
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
+    add(h,"Enable Tabs",enableTabsId);
     sound_search::append(h);
     similarity::append(h);
     artwork_menu::append(h);
@@ -262,6 +265,7 @@ bool action(unsigned id) {
         save(fileGridKey,fileGrid);
         checks(popup);repaint(true,false);return true;
     }
+    if(id==enableTabsId){browser_tabs::toggle(explorer);checks(popup);return true;}
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
     else if(translate::command(explorer,id))return true;
@@ -332,7 +336,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_SIZE || msg==WM_MOVE){
         auto result=next(h,msg,w,l);
         preview_panel::relayout();
-        search_tags::relayout();
+        search_tags::relayout(h);
         sidebar::relayout();
         right_sidebar::relayout();
         preview_path::relayout();
@@ -468,6 +472,7 @@ void detach(){
     if(!explorer)return;
     changing=true;
     if(press)cancel();
+    if(browser_tabs::enabled())browser_tabs::detach();
     sound_search::detach();
     right_sidebar::detach();
     sidebar::detach();
@@ -539,6 +544,7 @@ void update(){
     similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
+    if(browser_tabs::enabled())browser_tabs::update(explorer);
     sound_search::update(explorer);
     right_sidebar::update(explorer,list,rows);
     auto play=audition::cursor(explorer);
@@ -621,6 +627,7 @@ bool initialize(reaper_plugin_info_t* info){
     auto path=(const char*(*)())fn("GetResourcePath");
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
+    browser_tabs::init(info,path(),rows);
     similarity::init(info,path(),rows);
     sidebar::init(info,path());
     right_sidebar::init(info);
@@ -643,5 +650,5 @@ bool initialize(reaper_plugin_info_t* info){
 void service(){
     try {update();}catch(...){paused=true;detach();}
 }
-void shutdown(){artwork_menu::shutdown();detach();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
+void shutdown(){artwork_menu::shutdown();detach();browser_tabs::shutdown();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
 }

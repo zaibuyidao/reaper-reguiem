@@ -37,6 +37,7 @@ constexpr unsigned searchTagsId=fileGridId+1;
 constexpr unsigned checkUcsId=searchTagsId+1;
 constexpr unsigned rightSidebarId=0xe790;
 constexpr unsigned previewRadarId=rightSidebarId+1;
+constexpr unsigned enableTabsId=0xe79a;
 constexpr unsigned firstThresholdId=0xe7a0;
 constexpr char thresholdKey[]="SilenceThresholdDb";
 constexpr int silenceThresholds[]={-90,-80,-70,-60,-50,-40};

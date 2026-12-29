@@ -2,6 +2,10 @@
 #include "reaper_plugin.h"
 
 namespace media::sidebar {
+struct State;
+State capture();
+void restore(const State& state);
+void cancelRestore();
 void init(reaper_plugin_info_t* info,const char* resourcePath);
 bool columnsReady();
 void displayChanged(bool languageChanged);

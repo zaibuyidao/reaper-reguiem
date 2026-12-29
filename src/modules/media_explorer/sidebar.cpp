@@ -4,6 +4,7 @@
 #include <uxtheme.h>
 #endif
 #include "sidebar.hpp"
+#include "sidebar_state.hpp"
 #include "similarity.hpp"
 #include "sidebar_tabs.hpp"
 #include "sizes.hpp"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <optional>
 
 namespace media::sidebar {
 #ifdef __APPLE__
@@ -29,6 +31,7 @@ std::filesystem::path categoryList,config;
 std::future<ucs::Catalog> pending;
 std::future<ucs::DownloadResult> downloading;
 ucs::Catalog catalog;
+std::optional<State> deferred;
 struct Sidebar {
     HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{},input{};
     void (*submit)(){};
@@ -208,8 +211,41 @@ std::string query(){
 #endif
 }
 
+bool expanded(HTREEITEM root){
+    TVITEM data{};
+    data.hItem=root;
+    data.mask=TVIF_HANDLE|TVIF_STATE;
+    data.stateMask=TVIS_EXPANDED;
+    return TreeView_GetItem(side.tree,&data) && (data.state&TVIS_EXPANDED);
+}
+void restoreTree(){
+    if(!deferred || !side.populated || !side.open)return;
+    side.updating=true;
+    auto& state=*deferred;
+    HTREEITEM selected{};
+    for(auto root=TreeView_GetRoot(side.tree);root;root=TreeView_GetNextSibling(side.tree,root)){
+        auto row=entry(root);
+        if(!row.category)continue;
+        auto& name=row.category->name;
+        bool open=std::find(state.expanded.begin(),state.expanded.end(),name)!=state.expanded.end();
+        if(open!=expanded(root))TreeView_Expand(side.tree,root,open?TVE_EXPAND:TVE_COLLAPSE);
+        if(name!=state.category)continue;
+        if(state.catId.empty())selected=root;
+        else for(auto sub=TreeView_GetChild(side.tree,root);sub;sub=TreeView_GetNextSibling(side.tree,sub)){
+            auto child=entry(sub).child;
+            if(child && child->catId==state.catId){selected=sub;break;}
+        }
+    }
+    if(selected){
+        TreeView_SelectItem(side.tree,selected);
+        TreeView_EnsureVisible(side.tree,selected);
+    }
+    deferred.reset();
+    side.updating=false;
+}
 void populate(){
     side.query=query();
+    if(deferred && deferred->query!=side.query)deferred.reset();
     if(downloading.valid() && catalog.empty()){message("Downloading UCS...");return;}
     if(!side.ready){message("Loading UCS...");return;}
     if(catalog.empty()){
@@ -233,8 +269,10 @@ void populate(){
     message(groups.empty()?"No matches":"");
     side.populated=true;
     side.updating=false;
+    if(deferred)restoreTree();
 }
-void selectPage(int page){
+void selectPage(int page,bool focus=true){
+    if(deferred)deferred->page=page;
     bool open=page==1;
     if(side.open==open && side.similar==(page==2))return;
     side.similar=page==2;
@@ -244,7 +282,7 @@ void selectPage(int page){
     if(side.similar)return;
     if(!open){
         InvalidateRect(side.native,nullptr,TRUE);
-        SetFocus(side.native);
+        if(focus)SetFocus(side.native);
         return;
     }
     if(!side.ready || catalog.empty()){
@@ -256,7 +294,7 @@ void selectPage(int page){
         populate();
     }else if(!side.populated)populate();
     else message(TreeView_GetRoot(side.tree)?"":"No matches");
-    SetFocus(side.edit);
+    if(focus)SetFocus(side.edit);
 }
 void command(WPARAM w){
     switch(LOWORD(w)){
@@ -636,6 +674,44 @@ void showSimilarity(){
     TabCtrl_SetCurSel(side.tabs,2);
     selectPage(2);
 }
+State capture(){
+    if(deferred)return *deferred;
+    State state;
+    state.page=side.similar?2:side.open?1:0;
+    if(!side.edit)return state;
+    state.query=query();
+    if(side.populated && !side.updating){
+        if(auto item=TreeView_GetSelection(side.tree)){
+            auto row=entry(item);
+            if(row.category)state.category=row.category->name;
+            if(row.child)state.catId=row.child->catId;
+        }
+        for(auto root=TreeView_GetRoot(side.tree);root;root=TreeView_GetNextSibling(side.tree,root)){
+            if(expanded(root))if(auto category=entry(root).category)state.expanded.push_back(category->name);
+        }
+    }
+    return state;
+}
+void cancelRestore(){deferred.reset();}
+void restore(const State& state){
+    deferred=state;
+    if(!side.tabs)return;
+    int page=state.page==2 && !similarity::tabLabel?0:state.page;
+    side.query=state.query;
+    side.updating=true;
+#ifdef _WIN32
+    SetWindowTextW(side.edit,audition::decode(state.query.c_str()).c_str());
+#else
+    SetWindowText(side.edit,state.query.c_str());
+#endif
+    side.updating=false;
+    side.populated=false;
+    side.filtered=search_tags::filteringUcs();
+    TabCtrl_SetCurSel(side.tabs,page);
+    bool alreadyOpen=side.open && page==1;
+    selectPage(page,false);
+    if(alreadyOpen)populate();
+}
 void update(HWND explorer){
     auto tree=GetDlgItem(explorer,1000);
     if(side.owner!=explorer || side.native!=tree)detach();
@@ -652,6 +728,7 @@ void update(HWND explorer){
         side.native=tree;
         if(!create()){detach();return;}
         sizes::setUcsTree(side.tree);
+        if(deferred)restore(*deferred);
     }
 #ifdef _WIN32
     theme();
@@ -671,6 +748,7 @@ void update(HWND explorer){
 }
 void detach(){
     if(side.arranging || !side.owner)return;
+    cancelRestore();
     side.arranging=true;
 #ifdef _WIN32
     watchSearchEdit(nullptr);

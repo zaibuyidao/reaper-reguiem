@@ -1,5 +1,12 @@
 # Requiem release notes
 
+## 0.0.38
+
+- Turn on **Requiem → Enable Tabs** to show tabs above the Media Explorer file list. Tabs are off by default. Turning them off saves the session and keeps the current view open.
+- Use the arrows to switch tabs, **+** to add one and drag to reorder. Hover over a shortened title to see its full text. The context menu can duplicate, rename or close tabs in groups.
+- Each tab remembers its database or folder, filters, list position and sidebar view. Reopening Media Explorer restores the session, including UCS categories and completed Similarity results.
+- Double-click the right sidebar divider to collapse the sidebar. Double-click it again to restore the previous width.
+
 ## 0.0.37
 
 - Added two hold-to-solo actions for auditioning from the pointer or the earliest selected item.

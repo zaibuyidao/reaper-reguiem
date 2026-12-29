@@ -13,6 +13,7 @@
 #include "search_translation.hpp"
 #include "ai_sound_search.hpp"
 #include "sidebar.hpp"
+#include "browser_tabs.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
 #include "artwork_menu.hpp"
@@ -221,7 +222,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==rightSidebarId || translate::owns(id) || sound_search::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==enableTabsId || id==rightSidebarId || translate::owns(id) || sound_search::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -290,6 +291,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,rightSidebarId,MF_BYCOMMAND|(right_sidebar::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,searchTagsId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,searchTagsId,MF_BYCOMMAND|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,enableTabsId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,enableTabsId,MF_BYCOMMAND|(browser_tabs::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -318,6 +321,8 @@ bool appendRequiemItems(HMENU menu) {
                     computer_tree::command,L"Show drives under My Computer") &&
         AppendMenuW(menu,MF_STRING|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED),
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
+        AppendMenuW(menu,MF_STRING|(browser_tabs::enabled()?MF_CHECKED:MF_UNCHECKED),
+                    enableTabsId,L"Enable Tabs") &&
         sound_search::append(menu) && similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
@@ -685,7 +690,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
     if(m==WM_SIZE){
         auto result=DefSubclassProc(h,m,w,l);
-        search_tags::relayout();
+        search_tags::relayout(h);
         sidebar::relayout();
         right_sidebar::relayout();
         preview_path::relayout();
@@ -706,6 +711,7 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         return 0;
     }
     if (m==WM_CLOSE || m==WM_DESTROY || (m==WM_SHOWWINDOW && !w)) {
+        if(browser_tabs::enabled())browser_tabs::detach();
         sound_search::detach();
         right_sidebar::detach();
         computer_tree::detach();
@@ -740,6 +746,11 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
         if(w==rightSidebarId){
             right_sidebar::toggle();
             right_sidebar::update(h,list,resolver);
+            updateWaveformMenuCheck();
+            return 0;
+        }
+        if(w==enableTabsId){
+            browser_tabs::toggle(h);
             updateWaveformMenuCheck();
             return 0;
         }
@@ -1008,6 +1019,7 @@ LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
     return DefSubclassProc(h,m,w,l);
 }
 void detach() {
+    if(browser_tabs::enabled())browser_tabs::detach();
     sound_search::detach();
     right_sidebar::detach();
     computer_tree::detach();
@@ -1056,6 +1068,7 @@ void service() {
     similarity::update(explorer);
     search_tags::update(explorer);
     sidebar::update(explorer);
+    if(browser_tabs::enabled())browser_tabs::update(explorer);
     sound_search::update(explorer);
     right_sidebar::update(explorer,list,resolver);
     updatePreviewSegments(explorer);
@@ -1124,12 +1137,13 @@ void toggleColumn(ExtraColumn& c) {
 void media::service(){tick();}
 void media::shutdown(){
     artwork_menu::shutdown();
-    detach(); sidebar::shutdown(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
+    detach(); browser_tabs::shutdown(); sidebar::shutdown(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();
 }
 bool media::initialize(reaper_plugin_info_t* info) {
     auto getPath=reinterpret_cast<const char*(*)()>(info->GetFunc("GetResourcePath"));
     if(!getPath || !peaks.init(info->GetFunc)) return 0;
     const char* path=getPath();
+    browser_tabs::init(info,path?path:"",resolver);
     similarity::init(info,path?path:"",resolver);
     sidebar::init(info,path?path:"");
     right_sidebar::init(info);

@@ -2,6 +2,7 @@
 #include "../similarity.hpp"
 #include "process.hpp"
 #include "results.hpp"
+#include "state.hpp"
 #include "peaks.hpp"
 #include <algorithm>
 #include <chrono>
@@ -9,21 +10,14 @@
 #include <vector>
 
 namespace media::similarity {
-struct Reference {
-    std::wstring file;
-    double start{},end{};
-    bool selected{};
-    std::wstring label() const;
-};
-struct Panel {
+struct Panel : SearchState {
     HWND owner{},window{};
-    std::vector<Reference> refs;
-    int anchor{},first{},limit=100,bar=22,playing=-1;
-    std::string scope,message,prompt;
+    int bar=22,playing=-1;
+    std::string message;
+    std::optional<std::string> restoredDraft;
     bool paused{},wavePressed{};
     double elapsed{},duration{};
-    bool matchAll{},gpu{},combine{};
-    int textWeight=30;
+    bool gpu{};
     std::chrono::steady_clock::time_point reweightAt{};
     requiem::PeakCache peaks;
     Worker worker;
@@ -61,6 +55,8 @@ using Scopes=std::vector<std::pair<std::string,std::string>>;
 Scopes databaseChoices();
 void createControls();
 void syncControls();
+void restoreControls(const std::string& draft);
+std::string draftText();
 void chooseDatabase();
 void clearPrompt();
 void checkTranslation();

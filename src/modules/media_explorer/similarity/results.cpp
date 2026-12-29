@@ -5,6 +5,7 @@
 #endif
 #include "panel.hpp"
 #include "columns.hpp"
+#include "list_order.hpp"
 #include "artwork_catalog.hpp"
 #include "preview_path.hpp"
 #include "preview_io.hpp"
@@ -14,20 +15,23 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <type_traits>
 
 namespace media::similarity {
 namespace {
 using Clock=std::chrono::steady_clock;
 requiem::RowResolver* rows{};
-fs::path resource,config;
+std::wstring (*resolveAddress)(){};
+fs::path resource,config,retired;
 ExtraColumn scoreColumn{"Similarity",nullptr,"SimilarityWidthDIP","SimilarityOrder",0,85,0,true};
 bool changingView{};
 struct View {
-    std::wstring original,location;
+    std::wstring original,label,location,caption;
     fs::path database,file;
     int sort{};
     std::vector<std::pair<std::string,std::string>> scores;
+    std::weak_ptr<const Result> snapshot;
 } view;
 constexpr int track=22;
 constexpr unsigned sortCommand=10070000;
@@ -35,15 +39,7 @@ constexpr unsigned sortCommand=10070000;
 // REAPER sorts the temporary list by its rank in Track #. Intercept display
 // text only, so the user still sees the original track number and score.
 int order(){
-#ifdef _WIN32
-    auto header=ListView_GetHeader(GetDlgItem(pane.owner,1001));
-    for(int i=0;i<Header_GetItemCount(header);++i){
-        HDITEMW item{};item.mask=HDI_FORMAT;
-        if(Header_GetItem(header,i,&item) && (item.fmt&(HDF_SORTUP|HDF_SORTDOWN)))
-            return (i+1)*((item.fmt&HDF_SORTDOWN)?-1:1);
-    }
-#endif
-    return 0;
+    return sortOrder(GetDlgItem(pane.owner,1001));
 }
 bool readingRank{};
 int rankAt(int row){
@@ -106,7 +102,7 @@ bool fillCell(const Item& item){
 #endif
     return true;
 }
-void leave(bool restoreLocation){
+void leave(bool restoreLocation,bool switchingTabs=false){
     if(view.location.empty() || changingView)return;
     changingView=true;
     auto old=std::move(view);
@@ -118,11 +114,16 @@ void leave(bool restoreLocation){
         setOrder(old.sort);
     }
     search_tags::setResultTag({},connected && restoreLocation);
-    removeView(old.file);
+    // A tab switch navigates directly to the next target. Only remove
+    // the history entry once the native address combo has left it.
+    if(switchingTabs && connected && rows->location()==old.location)retired=std::move(old.file);
+    else removeView(old.file);
     changingView=false;
     pane.redraw();
 }
 }
+
+void setAddressResolver(std::wstring (*resolve)()){resolveAddress=resolve;}
 
 namespace results {
 void init(requiem::RowResolver& resolver,const fs::path& resources,const fs::path& ini){
@@ -132,12 +133,40 @@ void init(requiem::RowResolver& resolver,const fs::path& resources,const fs::pat
     registerViewColumn(scoreColumn);
 }
 void shutdown(){
+    finishSwitch();
     unregisterViewColumn(scoreColumn);
     rows=nullptr;
 }
 bool active(){return !view.location.empty();}
 bool switching(){return changingView;}
 void close(){leave(true);}
+void suspend(){leave(false,true);}
+void finishSwitch(){
+    removeView(retired);
+    retired.clear();
+}
+void releaseTabs(){
+    resolveAddress=nullptr;
+    finishSwitch();
+    view.snapshot.reset();
+}
+std::shared_ptr<const Result> capture(std::wstring& location,std::wstring& address){
+    if(!active() || rows->location()!=view.location)return {};
+    address=view.original;
+    location=view.label;
+    // Only tabs own snapshots. First capture may occur after a search
+    // completed with tabs disabled, or after its worker was reused.
+    if(auto cached=view.snapshot.lock())return cached;
+    std::ifstream list(view.file,std::ios::binary);
+    if(!list)return {};
+    auto result=std::make_shared<Result>();
+    result->files.assign(std::istreambuf_iterator<char>(list),{});
+    result->caption=view.caption;
+    result->sort=view.sort;
+    result->scores=view.scores;
+    view.snapshot=result;
+    return result;
+}
 void update(){
     if(active() && rows->location()!=view.location){
         pane.message.clear();
@@ -148,16 +177,68 @@ fs::path currentDatabase(){
     if(!view.location.empty())return view.database;
     if(rows->browsingDatabase()){
         if(auto catalog=rows->artworkCatalog())return catalog->sourceFile;
-        auto name=fs::u8path(silence::utf8(rows->location())).filename();
+        auto name=resolveAddress?fs::u8path(silence::utf8(resolveAddress())):
+                                 fs::u8path(silence::utf8(rows->location())).filename();
         if(name.extension()==".ReaperFileList")return resource/"MediaDB"/name;
     }
     return {};
 }
-void display(){
-    auto& job=pane.worker.job;
+fs::path resultFile(){
     auto target=resource/"MediaDB"/("Requiem Similarity "+std::to_string(Clock::now().time_since_epoch().count())+".ReaperFileList");
     std::error_code ec;
     fs::create_directories(target.parent_path(),ec);
+    return target;
+}
+bool show(View next,const fs::path& target,bool restoring){
+    // Keep the current scores and tag until REAPER has opened the replacement.
+    changingView=true;
+    auto name=audition::decode(target.filename().u8string().c_str());
+    preview_path::navigate(pane.owner,name);
+    next.location=rows->location();
+    if(next.location.find(name)==std::wstring::npos){
+        removeView(target);
+        pane.message="Cannot open results";
+        changingView=false;
+        return false;
+    }
+    next.file=target;
+    auto previous=std::move(view.file);
+    view=std::move(next);
+    scoreColumn.hidden=false;
+    scoreColumn.position=0;
+    search_tags::setResultTag({view.caption,closeResults},!restoring);
+    setOrder(track+1);
+    removeView(previous);
+    changingView=false;
+    return true;
+}
+bool restore(const std::shared_ptr<const Result>& result,const std::wstring& location,const std::wstring& address){
+    if(!result)return false;
+    auto target=resultFile();
+    std::ofstream out(target,std::ios::binary);
+    out.write(result->files.data(),result->files.size());
+    out.close();
+    if(!out){
+        std::error_code ec;
+        fs::remove(target,ec);
+        pane.message="Cannot create the result view.";
+        return false;
+    }
+    View next;
+    next.label=location;
+    next.original=address;
+    next.caption=result->caption;
+    next.sort=result->sort;
+    next.scores=result->scores;
+    next.snapshot=result;
+    auto name=fs::u8path(silence::utf8(address));
+    if(name.extension()==".ReaperFileList")next.database=resource/"MediaDB"/name;
+    return show(std::move(next),target,true);
+}
+void display(){
+    auto& job=pane.worker.job;
+    auto target=resultFile();
+    std::error_code ec;
     if(!fs::copy_file(job/"result",target,fs::copy_options::none,ec)){
         pane.message="Cannot create the result view.";
         return;
@@ -165,10 +246,12 @@ void display(){
     View next;
     if(active()){
         next.original=view.original;
+        next.label=view.label;
         next.database=view.database;
         next.sort=view.sort;
     }else{
-        next.original=rows->location();
+        next.label=rows->location();
+        next.original=resolveAddress?resolveAddress():next.label;
         next.database=currentDatabase();
         if(!next.database.empty() && next.database.parent_path()==resource/"MediaDB")
             next.original=audition::decode(next.database.filename().u8string().c_str());
@@ -183,23 +266,7 @@ void display(){
         auto tab=line.find('\t');
         if(tab!=line.npos)next.scores.emplace_back(line.substr(0,tab),line.substr(tab+1));
     }
-    // Keep the current scores and tag until REAPER has opened the replacement.
-    changingView=true;
-    auto name=audition::decode(target.filename().u8string().c_str());
-    preview_path::navigate(pane.owner,name);
-    next.location=rows->location();
-    if(next.location.find(name)==std::wstring::npos){
-        removeView(target);
-        pane.message="Cannot open results";
-        changingView=false;
-        return;
-    }
-    next.file=target;
-    auto previous=std::move(view.file);
-    view=std::move(next);
-    scoreColumn.hidden=false;
-    scoreColumn.position=0;
-    std::wstring caption;
+    auto& caption=next.caption;
     if(!pane.combine && !pane.prompt.empty()){
         caption=L"Text search: "+audition::decode(pane.prompt.c_str());
     }else{
@@ -209,10 +276,7 @@ void display(){
         }else caption+=std::to_wstring(pane.selected())+(pane.matchAll?L" · all":L" · any");
         if(pane.combine)caption+=L" · "+audition::decode(pane.prompt.c_str());
     }
-    search_tags::setResultTag({std::move(caption),closeResults});
-    setOrder(track+1);
-    removeView(previous);
-    changingView=false;
+    show(std::move(next),target,false);
 }
 }
 

@@ -26,6 +26,7 @@ namespace media::right_sidebar {
 namespace {
 using Clock=std::chrono::steady_clock;
 constexpr char shownKey[]="ShowRightSidebar",widthKey[]="RightSidebarWidth";
+constexpr char expandedWidthKey[]="RightSidebarExpandedWidth";
 constexpr int panelId=0x72e0,splitId=panelId+1,divider=5,frame=1;
 constexpr int minListWidth=140;
 constexpr int tabId=panelId+2,pagesId=tabId+1;
@@ -33,9 +34,11 @@ constexpr char pageKey[]="RightSidebarPage";
 constexpr int cell=160,gap=5,pitch=cell+gap;
 bool shown{},showMetadata{};
 MetadataPanel metadata;
-int preferred{};
+int preferred{},expandedWidth{};
 void (*save)(const char*,const char*,const char*,bool){};
 int (*theme)(const char*,int){};
+int (*listTop)(int){};
+void (*listResized)(int){};
 
 int scrollWidth(){
 #ifdef _WIN32
@@ -601,6 +604,13 @@ void switchPage(bool next){
 int hit(int x,int y){
     return showMetadata?metadata.hit(x,y):gallery.hit(x,y);
 }
+void saveWidth(){
+    // Remember the last completed resize, not the narrow steps on the way to zero.
+    if(preferred)expandedWidth=preferred;
+    if(!save)return;
+    if(!preferred)save("Requiem",expandedWidthKey,std::to_string(expandedWidth).c_str(),true);
+    save("Requiem",widthKey,std::to_string(preferred).c_str(),true);
+}
 void endDrag(){
     if(!pane.dragging)return;
     pane.dragging=false;
@@ -609,7 +619,7 @@ void endDrag(){
     if(dragBuffer.needsRefresh && IsWindow(pane.list))InvalidateRect(pane.list,nullptr,FALSE);
     dragBuffer.clear();
 #endif
-    if(save)save("Requiem",widthKey,std::to_string(preferred).c_str(),true);
+    saveWidth();
 }
 #ifdef _WIN32
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
@@ -683,6 +693,14 @@ LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(h==pane.split){
         if(msg==WM_SETCURSOR){
             SetCursor(LoadCursor(nullptr,IDC_SIZEWE));return TRUE;
+        }
+        if(msg==WM_LBUTTONDBLCLK){
+            endDrag();
+            if(GetCapture()==h)ReleaseCapture();
+            preferred=preferred?0:expandedWidth;
+            saveWidth();
+            relayout();
+            return 0;
         }
         if(msg==WM_LBUTTONDOWN){
             pane.anchor=GET_X_LPARAM(l);
@@ -909,8 +927,24 @@ void init(reaper_plugin_info_t* info){
     // A saved zero means collapsed. An absent setting opens two columns.
     preferred=width?std::atoi(width):0;
     if(preferred<divider && (!width || std::strcmp(width,"0")))preferred=defaultWidth();
+    expandedWidth=preferred;
+    if(!expandedWidth){
+        auto previous=get?get("Requiem",expandedWidthKey):nullptr;
+        expandedWidth=previous?std::atoi(previous):0;
+        if(expandedWidth<divider)expandedWidth=defaultWidth();
+    }
 }
 bool enabled(){return shown;}
+void setListLayout(int (*top)(int),void (*resized)(int)){
+    listTop=top;
+    listResized=resized;
+}
+bool metadataPage(){return showMetadata;}
+void restorePage(bool next){
+    if(!pane.pages){showMetadata=next;return;}
+    TabCtrl_SetCurSel(pane.pages,next?0:1);
+    switchPage(next);
+}
 void toggle(){
     shown=!shown;
     if(save)save("Requiem",shownKey,shown?"1":"0",true);
@@ -936,9 +970,10 @@ void relayout(){
     pane.inset=showSplit?pane.right-amount:0;
     r.right=showSplit?pane.inset:pane.right;
     if(showSplit){
-        RECT tabs{r.right+divider,r.top,pane.right,r.top+tabHeight};
+        int top=listTop?listTop(r.top):r.top;
+        RECT tabs{r.right+divider,top,pane.right,top+tabHeight};
         RECT panel{tabs.left,tabs.bottom,pane.right,r.bottom};
-        RECT split{r.right,r.top,panel.left,r.bottom};
+        RECT split{r.right,top,panel.left,r.bottom};
         auto old=bounds(pane.panel),oldTabs=bounds(pane.tabs);
 #ifdef _WIN32
         bool moving=pane.dragging && bounds(pane.split).left!=split.left;
@@ -966,6 +1001,7 @@ void relayout(){
         }
 #endif
     }else if(r.right>r.left && r.bottom>r.top)place(pane.list,r);
+    if(listResized)listResized(r.right);
     auto show=[](HWND h,bool visible){
         if(bool(IsWindowVisible(h))!=visible)ShowWindow(h,visible?SW_SHOWNA:SW_HIDE);
     };
@@ -1011,6 +1047,7 @@ void detach(){
         auto r=bounds(pane.list);
         r.right=fullRight(r.right);
         place(pane.list,r);
+        if(listResized)listResized(r.right);
     }
     metadata.hide();
     gallery.reset();

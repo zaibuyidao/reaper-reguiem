@@ -30,6 +30,8 @@ public:
     std::shared_ptr<const covers::Catalog> artworkCatalog() const;
     std::wstring path(int row,std::uint64_t* identity=nullptr) const;
     std::wstring location() const;
+    std::wstring address() const;
+    std::wstring rowName(int row) const;
     std::wstring search() const;
     struct Database {
         std::wstring name,label;

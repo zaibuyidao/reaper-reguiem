@@ -361,6 +361,7 @@ bool notify(NMHDR* header){
     return true;
 }
 #endif
+void cancelNavigation(){pending={};}
 void navigate(HWND explorer,const std::wstring& target){browse(explorer,target);}
 void openContainingFolder(HWND explorer,const std::wstring& path){
     if(!rows)return;
