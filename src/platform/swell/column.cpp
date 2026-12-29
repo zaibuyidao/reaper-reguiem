@@ -5,6 +5,7 @@
 #include "search_translation.hpp"
 #include "ai_sound_search.hpp"
 #include "sidebar.hpp"
+#include "saved_searches.hpp"
 #include "browser_tabs.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -177,6 +178,7 @@ void checks(HMENU menu) {
     check(rightSidebarId,right_sidebar::enabled());
     check(searchTagsId,search_tags::enabled());
     check(enableTabsId,browser_tabs::enabled());
+    check(savedSearchesId,saved_searches::enabled());
     check(fileGridId,fileGrid);
     check(toggleSilenceId,skip);
     check(toggleSegmentsId,segments);check(toggleFromStartId,fromHead);
@@ -217,6 +219,7 @@ HMENU menuItems(){
     add(h,nullptr,0,MF_SEPARATOR);
     add(h,search_tags::menuLabel,searchTagsId);
     add(h,"Enable Tabs",enableTabsId);
+    add(h,saved_searches::label,savedSearchesId);
     sound_search::append(h);
     similarity::append(h);
     artwork_menu::append(h);
@@ -266,6 +269,7 @@ bool action(unsigned id) {
         checks(popup);repaint(true,false);return true;
     }
     if(id==enableTabsId){browser_tabs::toggle(explorer);checks(popup);return true;}
+    if(id==savedSearchesId){sidebar::toggleSavedSearches();checks(popup);return true;}
     if(id==searchTagsId)search_tags::toggleEnabled(explorer);
     else if(id==rightSidebarId){right_sidebar::toggle();right_sidebar::update(explorer,list,rows);}
     else if(translate::command(explorer,id))return true;
@@ -357,6 +361,7 @@ LRESULT parent(HWND h,UINT msg,WPARAM w,LPARAM l){
         }
     }
 #endif
+    if(msg==WM_NOTIFY && l && preview_path::syncingShortcut(*reinterpret_cast<NMHDR*>(l)))return 0;
     if(msg==WM_NOTIFY && l && ((NMHDR*)l)->hwndFrom==list && ((NMHDR*)l)->code==LVN_COLUMNCLICK)
         right_sidebar::invalidateRows();
     if(msg==WM_NOTIFY && l && (rows.readingMetadata() || browser_tabs::restoringSelection())){
@@ -628,6 +633,7 @@ bool initialize(reaper_plugin_info_t* info){
     if(!read || !write || !toggle || !path || !audition::init(fn) || !peaks.init(fn))return false;
     resources=audition::decode(path());
     browser_tabs::init(info,path(),rows);
+    saved_searches::init(info,path(),rows);
     similarity::init(info,path(),rows);
     sidebar::init(info,path());
     right_sidebar::init(info);

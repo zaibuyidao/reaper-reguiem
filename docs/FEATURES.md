@@ -43,6 +43,14 @@ With tabs enabled, reopening Media Explorer restores the tabs in order and selec
 
 ## Sidebar
 
+### Save Searches
+
+**Requiem → Save Searches** is on by default. Open **Save Searches** at the bottom of the left sidebar and click **+ SAVE CURRENT SEARCH** to save the current database or folder, keywords and filters. Searches are added only when you click this button.
+
+For example, save a search for `attack` in database A and switch to database B. Click the saved entry to return to A and search for `attack` again. If **Enable Tabs** is on, all tabs share the list and only the active tab changes when you recall a search.
+
+Drag entries up or down to reorder them. Right-click an entry or click **…** and choose **Rename...** to set a display name. Clear the name to show the original title again. Choose **Delete** and confirm to remove the entry. Searches, display names and order persist in `Requiem/Data/SavedSearches.json` under the REAPER resource directory. Turning the option off hides the page and keeps your list.
+
 ### Right sidebar
 
 Choose **Requiem → Show right sidebar** to open the sidebar. It is off by default and opens on **Metadata** the first time. Requiem remembers the selected tab and the width you set by dragging the left edge.

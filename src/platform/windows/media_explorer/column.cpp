@@ -13,6 +13,7 @@
 #include "search_translation.hpp"
 #include "ai_sound_search.hpp"
 #include "sidebar.hpp"
+#include "saved_searches.hpp"
 #include "browser_tabs.hpp"
 #include "right_sidebar.hpp"
 #include "ucs_menu.hpp"
@@ -222,7 +223,7 @@ bool isGapCommand(UINT id) { return id>=firstGapId && id-firstGapId<=std::size(m
 bool isRequiemCommand(UINT id) {
     return id==toggleWaveformId || id==toggleSilenceId || id==toggleSegmentsId ||
            id==toggleArtworkId || id==previewArtworkId || id==previewRadarId || id==previewPathId || id==sortArtworkId || id==fileGridId ||
-           id==searchTagsId || id==enableTabsId || id==rightSidebarId || translate::owns(id) || sound_search::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
+           id==searchTagsId || id==enableTabsId || id==savedSearchesId || id==rightSidebarId || translate::owns(id) || sound_search::owns(id) || similarity::owns(id) || artwork_menu::owns(id) || ucs_menu::owns(id) || id==toggleFromStartId || id==sizesId || id==computer_tree::command ||
            isGapCommand(id) || isThresholdCommand(id);
 }
 int childPosition(HMENU menu,UINT firstId) {
@@ -293,6 +294,8 @@ void updateRequiemChecks(HMENU menu) {
         CheckMenuItem(menu,searchTagsId,MF_BYCOMMAND|(search_tags::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,enableTabsId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,enableTabsId,MF_BYCOMMAND|(browser_tabs::enabled()?MF_CHECKED:MF_UNCHECKED));
+    if(GetMenuState(menu,savedSearchesId,MF_BYCOMMAND)!=UINT(-1))
+        CheckMenuItem(menu,savedSearchesId,MF_BYCOMMAND|(saved_searches::enabled()?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSilenceId,MF_BYCOMMAND)!=UINT(-1))
         CheckMenuItem(menu,toggleSilenceId,MF_BYCOMMAND|(skipSilence?MF_CHECKED:MF_UNCHECKED));
     if(GetMenuState(menu,toggleSegmentsId,MF_BYCOMMAND)!=UINT(-1)) {
@@ -323,6 +326,8 @@ bool appendRequiemItems(HMENU menu) {
                     searchTagsId,audition::decode(search_tags::menuLabel).c_str()) &&
         AppendMenuW(menu,MF_STRING|(browser_tabs::enabled()?MF_CHECKED:MF_UNCHECKED),
                     enableTabsId,L"Enable Tabs") &&
+        AppendMenuW(menu,MF_STRING|(saved_searches::enabled()?MF_CHECKED:MF_UNCHECKED),
+                    savedSearchesId,L"Save Searches") &&
         sound_search::append(menu) && similarity::append(menu) && artwork_menu::append(menu) && ucs_menu::append(menu) &&
         AppendMenuW(menu,MF_STRING|(fileGrid?MF_CHECKED:MF_UNCHECKED),
                     fileGridId,L"Show grid lines in file list") &&
@@ -749,6 +754,11 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
             updateWaveformMenuCheck();
             return 0;
         }
+        if(w==savedSearchesId){
+            sidebar::toggleSavedSearches();
+            updateWaveformMenuCheck();
+            return 0;
+        }
         if(w==enableTabsId){
             browser_tabs::toggle(h);
             updateWaveformMenuCheck();
@@ -1145,6 +1155,7 @@ bool media::initialize(reaper_plugin_info_t* info) {
     if(!getPath || !peaks.init(info->GetFunc)) return 0;
     const char* path=getPath();
     browser_tabs::init(info,path?path:"",resolver);
+    saved_searches::init(info,path?path:"",resolver);
     similarity::init(info,path?path:"",resolver);
     sidebar::init(info,path?path:"");
     right_sidebar::init(info);

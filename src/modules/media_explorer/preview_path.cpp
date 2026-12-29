@@ -8,6 +8,7 @@
 #include "silence.hpp"
 #include <algorithm>
 #include <chrono>
+#include <string_view>
 
 namespace media::preview_path {
 namespace {
@@ -85,6 +86,56 @@ void split(){
         if(end>start || !start)folders.push_back({start,end});
         start=end+1;
     }
+}
+// The address combo opens a database immediately but leaves the shortcut
+// tree pointing at the previous library. A normal tree selection would
+// queue a second navigation that clears the restored query and selection.
+#ifdef _WIN32
+LRESULT CALLBACK syncTree(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR tree,DWORD_PTR item){
+    if(msg==WM_NOTIFY && l){
+        auto& hdr=*reinterpret_cast<NMHDR*>(l);
+        if(hdr.hwndFrom==HWND(tree) && (hdr.code==TVN_SELCHANGEDW || hdr.code==TVN_SELCHANGEDA) &&
+           reinterpret_cast<NMTREEVIEWW*>(l)->itemNew.hItem==HTREEITEM(item))return 0;
+    }
+    return DefSubclassProc(h,msg,w,l);
+}
+#else
+HWND syncingTree{};
+#endif
+void highlightDatabase(HWND owner,const std::wstring& location,const std::wstring& address){
+    constexpr std::wstring_view suffix=L".ReaperFileList";
+    if(address.size()<suffix.size() || address.compare(address.size()-suffix.size(),suffix.size(),suffix)!=0 ||
+       location.empty() || rows->location()!=location)return;
+    HWND tree=GetDlgItem(owner,1000);
+    if(!tree)return;
+    HTREEITEM match{};
+#ifdef _WIN32
+    const auto& target=location;
+    std::wstring label(target.size()+2,L'\0');
+#else
+    auto target=silence::utf8(location);
+    std::string label(target.size()+2,'\0');
+#endif
+    TVITEM item{};
+    item.mask=TVIF_HANDLE|TVIF_TEXT;
+    item.pszText=label.data();
+    item.cchTextMax=int(label.size());
+    for(auto node=TreeView_GetRoot(tree);node;node=TreeView_GetNextSibling(tree,node)){
+        item.hItem=node;
+        if(!TreeView_GetItem(tree,&item) || target!=label.c_str())continue;
+        if(match)return; // Identical captions cannot identify a unique shortcut.
+        match=node;
+    }
+    if(!match || TreeView_GetSelection(tree)==match)return;
+#ifdef _WIN32
+    if(!SetWindowSubclass(owner,syncTree,UINT_PTR(tree),DWORD_PTR(match)))return;
+    TreeView_SelectItem(tree,match);
+    RemoveWindowSubclass(owner,syncTree,UINT_PTR(tree));
+#else
+    syncingTree=tree;
+    TreeView_SelectItem(tree,match);
+    syncingTree=nullptr;
+#endif
 }
 // Select an address just like the native history dropdown. Opening a directory
 // as media would replace REAPER's preview source, even in keep-playing mode.
@@ -363,6 +414,16 @@ bool notify(NMHDR* header){
 #endif
 void cancelNavigation(){pending={};}
 void navigate(HWND explorer,const std::wstring& target){browse(explorer,target);}
+#ifndef _WIN32
+bool syncingShortcut(const NMHDR& header){
+    return syncingTree && header.hwndFrom==syncingTree && header.code==TVN_SELCHANGED;
+}
+#endif
+void restoreLocation(HWND explorer,const std::wstring& location,const std::wstring& address){
+    if(!rows || address.empty())return;
+    if(rows->location()!=location || rows->address()!=address)browse(explorer,address);
+    highlightDatabase(explorer,location,address);
+}
 void openContainingFolder(HWND explorer,const std::wstring& path){
     if(!rows)return;
 #ifdef _WIN32

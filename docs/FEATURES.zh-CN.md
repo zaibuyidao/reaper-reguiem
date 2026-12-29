@@ -43,6 +43,14 @@
 
 ## 侧栏
 
+### Save Searches
+
+**Requiem → Save Searches** 默认勾选。打开左侧栏底部的 **Save Searches**，点击顶部的 **+ SAVE CURRENT SEARCH** 保存当前数据库或文件夹、搜索词和筛选条件。只有点击此按钮才会添加记录。
+
+例如，在数据库 A 搜索 `attack` 并保存后，即使已经切到数据库 B，单击这条记录也会回到 A 并重新搜索 `attack`。启用 **Enable Tabs** 后，各标签页共享这份列表，恢复搜索只改变当前标签页。
+
+上下拖动记录可调整顺序。右键单击记录或点击右侧的 **…**，选择 **Rename...** 设置显示别名，留空可恢复原标题。选择 **Delete** 并确认可删除记录。搜索、别名和顺序保存在 REAPER 资源目录的 `Requiem/Data/SavedSearches.json`。取消勾选会隐藏页签并保留记录。
+
 ### 右侧栏
 
 勾选 **Requiem → Show right sidebar** 打开右侧栏。右侧栏默认关闭，首次打开时显示 **Metadata**。Requiem 会记住上次选择的分页和拖动左边缘设置的栏宽。

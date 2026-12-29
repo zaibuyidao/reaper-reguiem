@@ -5,6 +5,7 @@
 #endif
 #include "sidebar.hpp"
 #include "sidebar_state.hpp"
+#include "saved_searches.hpp"
 #include "similarity.hpp"
 #include "sidebar_tabs.hpp"
 #include "sizes.hpp"
@@ -32,10 +33,17 @@ std::future<ucs::Catalog> pending;
 std::future<ucs::DownloadResult> downloading;
 ucs::Catalog catalog;
 std::optional<State> deferred;
+// Stored page numbers are stable even in a build without Similarity.
+constexpr int savedPage=3;
+constexpr int savedIndex=similarity::tabLabel?3:2;
 struct Sidebar {
     HWND owner{},native{},panel{},tabs{},edit{},clear{},fold{},tree{},message{},input{};
     void (*submit)(){};
-    bool open{},similar{},arranging{},ready{},populated{},updating{},filtered{};
+    bool open{},similar{},saved{},arranging{},ready{},populated{},updating{},filtered{};
+#ifdef __linux__
+    bool repaintSaved{};
+    HWND lastFocus{};
+#endif
     int bottom{},inset{},height{},width{},bar{};
     std::string query;
 #ifdef _WIN32
@@ -91,7 +99,7 @@ accelerator_register_t accelerator{editKey,true,nullptr};
 int tabGap(int bar){return std::max(3,bar/7);}
 int tabSpace(int bar){return bar+2*tabGap(bar);}
 void frame(HDC dc,RECT r){
-    if((!side.open && !side.similar) || !side.bar)return;
+    if((!side.open && !side.similar && !side.saved) || !side.bar)return;
     r.bottom-=tabSpace(side.bar);
     if(r.bottom<=1 || r.right<=1)return;
 #ifdef _WIN32
@@ -274,12 +282,13 @@ void populate(){
 void selectPage(int page,bool focus=true){
     if(deferred)deferred->page=page;
     bool open=page==1;
-    if(side.open==open && side.similar==(page==2))return;
+    if(side.open==open && side.similar==(page==2) && side.saved==(page==savedPage))return;
     side.similar=page==2;
+    side.saved=page==savedPage;
     side.open=open;
     side.width=0;
     relayout();
-    if(side.similar)return;
+    if(side.similar || side.saved)return;
     if(!open){
         InvalidateRect(side.native,nullptr,TRUE);
         if(focus)SetFocus(side.native);
@@ -295,6 +304,15 @@ void selectPage(int page,bool focus=true){
     }else if(!side.populated)populate();
     else message(TreeView_GetRoot(side.tree)?"":"No matches");
     if(focus)SetFocus(side.edit);
+}
+void tabChanged(){
+    int index=TabCtrl_GetCurSel(side.tabs);
+    if(index>=0)selectPage(index==savedIndex?savedPage:index);
+}
+HWND createTabs(){
+    auto tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open,similarity::tabLabel);
+    if(tabs && saved_searches::enabled())sidebar_tabs::append(tabs,saved_searches::label);
+    return tabs;
 }
 void command(WPARAM w){
     switch(LOWORD(w)){
@@ -391,7 +409,7 @@ LRESULT CALLBACK treeProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
-        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs));return 0;}
+        if(sidebar_tabs::changed(side.tabs,l)){tabChanged();return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED){
             auto event=reinterpret_cast<NMTREEVIEW*>(l);
@@ -454,7 +472,7 @@ bool create(){
         SetWindowLongPtr(side.native,GWL_STYLE,style|WS_CLIPSIBLINGS);
         side.clipAdded=true;
     }
-    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open,similarity::tabLabel);
+    side.tabs=createTabs();
     side.edit=child(editId,L"Edit",L"",WS_TABSTOP|ES_AUTOHSCROLL);
     side.clear=child(clearId,L"Button",L"Clear",WS_TABSTOP);
     side.fold=child(foldId,L"Button",L"Fold",WS_TABSTOP);
@@ -469,7 +487,7 @@ bool create(){
 LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_COMMAND){command(w);return 0;}
     if(msg==WM_NOTIFY && l){
-        if(sidebar_tabs::changed(side.tabs,l)){selectPage(TabCtrl_GetCurSel(side.tabs));return 0;}
+        if(sidebar_tabs::changed(side.tabs,l)){tabChanged();return 0;}
         auto hdr=reinterpret_cast<NMHDR*>(l);
         if(hdr->hwndFrom==side.tree && hdr->code==TVN_SELCHANGED)
             activate(reinterpret_cast<NMTREEVIEW*>(l)->itemNew.hItem);
@@ -489,7 +507,7 @@ bool create(){
     side.panel=SWELL_CreateDialog(nullptr,nullptr,side.owner,(DLGPROC)proc,0);
     if(!side.panel)return false;
     SetWindowLong(side.panel,GWL_ID,panelId);
-    side.tabs=sidebar_tabs::create(side.panel,tabsId,"PeekTree","UCS",side.open,similarity::tabLabel);
+    side.tabs=createTabs();
     SWELL_MakeSetCurParms(1,1,0,0,side.panel,false,false);
     side.edit=SWELL_MakeEditField(editId,0,0,80,24,0);
     side.clear=SWELL_MakeButton(0,"Clear",clearId,80,0,50,24,0);
@@ -514,6 +532,8 @@ void layoutControls(int width,int height,int bar){
     show(side.tabs,true);
     InvalidateRect(side.panel,nullptr,TRUE);
     similarity::layout(side.panel,side.similar,width-2,height-tabSpace(bar)-2,bar);
+    if(side.saved)saved_searches::open(side.owner);
+    saved_searches::layout(side.panel,side.saved,width-2,height-tabSpace(bar)-2,bar);
     for(auto h:{side.edit,side.clear,side.fold})show(h,side.open);
     if(!side.open){
         show(side.tree,false);
@@ -643,7 +663,7 @@ void relayout(){
     int edge=visible?side.inset:bottom;
     if(edge!=r.bottom)place(side.native,r.left,r.top,width,edge-r.top);
     if(visible){
-        int top=(side.open || side.similar)?r.top:edge;
+        int top=(side.open || side.similar || side.saved)?r.top:edge;
         auto old=bounds(side.panel);
         if(old.left!=r.left || old.top!=top || old.right!=r.right || old.bottom!=bottom)
             SetWindowPos(side.panel,HWND_TOP,r.left,top,width,bottom-top,SWP_NOACTIVATE|SWP_NOCOPYBITS);
@@ -674,10 +694,23 @@ void showSimilarity(){
     TabCtrl_SetCurSel(side.tabs,2);
     selectPage(2);
 }
+void toggleSavedSearches(){
+    saved_searches::toggle();
+    if(!side.tabs)return;
+    if(saved_searches::enabled())sidebar_tabs::append(side.tabs,saved_searches::label);
+    else{
+        if(side.saved){
+            TabCtrl_SetCurSel(side.tabs,0);
+            selectPage(0);
+        }
+        TabCtrl_DeleteItem(side.tabs,savedIndex);
+    }
+    InvalidateRect(side.tabs,nullptr,TRUE);
+}
 State capture(){
     if(deferred)return *deferred;
     State state;
-    state.page=side.similar?2:side.open?1:0;
+    state.page=side.saved?savedPage:side.similar?2:side.open?1:0;
     if(!side.edit)return state;
     state.query=query();
     if(side.populated && !side.updating){
@@ -694,9 +727,11 @@ State capture(){
 }
 void cancelRestore(){deferred.reset();}
 void restore(const State& state){
+    saved_searches::cancelRecall();
     deferred=state;
     if(!side.tabs)return;
     int page=state.page==2 && !similarity::tabLabel?0:state.page;
+    if(page==savedPage && !saved_searches::enabled())page=0;
     side.query=state.query;
     side.updating=true;
 #ifdef _WIN32
@@ -707,14 +742,26 @@ void restore(const State& state){
     side.updating=false;
     side.populated=false;
     side.filtered=search_tags::filteringUcs();
-    TabCtrl_SetCurSel(side.tabs,page);
+    TabCtrl_SetCurSel(side.tabs,page==savedPage?savedIndex:page);
     bool alreadyOpen=side.open && page==1;
     selectPage(page,false);
+#ifdef __linux__
+    side.repaintSaved=side.saved;
+#endif
     if(alreadyOpen)populate();
 }
 void update(HWND explorer){
     auto tree=GetDlgItem(explorer,1000);
     if(side.owner!=explorer || side.native!=tree)detach();
+#ifdef __linux__
+    // SWELL repaints the underlying native tree on focus and tab changes.
+    // Redraw the saved list once after the native paint has finished.
+    auto focus=side.saved?GetFocus():nullptr;
+    if(side.saved && (side.repaintSaved || focus!=side.lastFocus))saved_searches::refresh();
+    side.lastFocus=focus;
+    side.repaintSaved=false;
+#endif
+    if(saved_searches::enabled())saved_searches::update(explorer);
     if(pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         try{catalog=pending.get();}catch(...){catalog.clear();}
         side.ready=true;
@@ -754,6 +801,7 @@ void detach(){
     watchSearchEdit(nullptr);
 #endif
     similarity::detach();
+    saved_searches::reset();
     sizes::setUcsTree(nullptr);
     if(side.panel && IsWindow(side.panel))DestroyWindow(side.panel);
     if(side.inset && side.native && IsWindow(side.native)){

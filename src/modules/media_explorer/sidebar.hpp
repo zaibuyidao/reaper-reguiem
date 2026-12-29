@@ -17,6 +17,7 @@ void downloadList(HWND explorer);
 void update(HWND explorer);
 void relayout();
 void showSimilarity();
+void toggleSavedSearches();
 void watchSearchEdit(HWND edit,void (*submit)()=nullptr);
 void detach();
 void shutdown();

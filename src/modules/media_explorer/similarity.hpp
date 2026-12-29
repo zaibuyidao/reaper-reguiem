@@ -20,7 +20,7 @@ void suspend();
 bool restore(const State& state,const std::wstring& location,const std::wstring& address);
 void finishSwitch();
 void releaseTabs();
-inline constexpr char tabLabel[]="Similarity";
+inline constexpr const char* tabLabel="Similarity";
 void init(reaper_plugin_info_t*,const char*,requiem::RowResolver&);
 void layout(HWND parent,bool visible,int width,int height,int bar);
 void update(HWND explorer);

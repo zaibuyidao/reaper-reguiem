@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.40
+
+- Added **Save Searches** to the left sidebar. Click **+ SAVE CURRENT SEARCH** to save a database or folder with its search terms and filters. Click an entry to recall it, rename it from the context menu or drag to reorder.
+- **Requiem → Save Searches** is on by default and works independently of **Enable Tabs**. Turning it off keeps your saved searches.
+
 ## 0.0.39
 
 - Fixed unwanted playback and waveform changes when enabling, restoring or switching tabs. Playing audio continues and paused or stopped previews stay in place. Clicking a file still follows your Media Explorer preview settings.

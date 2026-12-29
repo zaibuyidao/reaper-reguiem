@@ -2,6 +2,20 @@
 #include "reaper_plugin.h"
 
 namespace media::sidebar_tabs {
+inline void append(HWND tabs,const char* label){
+#ifdef _WIN32
+    TCITEMA item{};
+#else
+    TCITEM item{};
+#endif
+    item.mask=TCIF_TEXT;
+    item.pszText=const_cast<char*>(label);
+#ifdef _WIN32
+    SendMessage(tabs,TCM_INSERTITEMA,TabCtrl_GetItemCount(tabs),LPARAM(&item));
+#else
+    TabCtrl_InsertItem(tabs,TabCtrl_GetItemCount(tabs),&item);
+#endif
+}
 // Project Settings uses a single row of standard tabs sized to their labels.
 inline HWND create(HWND parent,int id,const char* first,const char* second,bool selectSecond,const char* third=nullptr){
 #ifdef _WIN32
@@ -18,21 +32,9 @@ inline HWND create(HWND parent,int id,const char* first,const char* second,bool 
     auto tabs=SWELL_MakeControl("",id,"SysTabControl32",0,0,0,180,24,0);
     if(!tabs)return nullptr;
 #endif
-    const char* labels[]={first,second,third};
-    for(int i=0;i<(third?3:2);++i){
-#ifdef _WIN32
-        TCITEMA item{};
-#else
-        TCITEM item{};
-#endif
-        item.mask=TCIF_TEXT;
-        item.pszText=const_cast<char*>(labels[i]);
-#ifdef _WIN32
-        SendMessage(tabs,TCM_INSERTITEMA,i,LPARAM(&item));
-#else
-        TabCtrl_InsertItem(tabs,i,&item);
-#endif
-    }
+    append(tabs,first);
+    append(tabs,second);
+    if(third)append(tabs,third);
     TabCtrl_SetCurSel(tabs,selectSecond?1:0);
     return tabs;
 }

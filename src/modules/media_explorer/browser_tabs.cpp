@@ -173,41 +173,6 @@ void restoreSelection(){
         ListView_EnsureVisible(list,top,FALSE);
     }
 }
-#ifdef _WIN32
-// The address combo opens a database immediately but leaves the shortcut
-// tree pointing at the previous library. A normal tree selection would
-// queue a second navigation that clears the restored query and selection.
-LRESULT CALLBACK syncTree(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR tree,DWORD_PTR item){
-    if(msg==WM_NOTIFY && l){
-        auto& hdr=*reinterpret_cast<NMHDR*>(l);
-        if(hdr.hwndFrom==HWND(tree) && (hdr.code==TVN_SELCHANGEDW || hdr.code==TVN_SELCHANGEDA) &&
-           reinterpret_cast<NMTREEVIEWW*>(l)->itemNew.hItem==HTREEITEM(item))return 0;
-    }
-    return DefSubclassProc(h,msg,w,l);
-}
-void highlightDatabase(const Tab& tab){
-    if(std::filesystem::path(tab.address).extension()!=L".ReaperFileList" ||
-       tab.location.empty() || rows->location()!=tab.location)return;
-    HWND tree=GetDlgItem(owner,1000);
-    if(!tree)return;
-    HTREEITEM match{};
-    std::wstring label(tab.location.size()+2,L'\0');
-    TVITEMW item{};
-    item.mask=TVIF_TEXT;
-    item.pszText=label.data();
-    item.cchTextMax=int(label.size());
-    for(auto node=TreeView_GetRoot(tree);node;node=TreeView_GetNextSibling(tree,node)){
-        item.hItem=node;
-        if(!TreeView_GetItem(tree,&item) || tab.location!=label.c_str())continue;
-        if(match)return; // Identical captions cannot identify a unique shortcut.
-        match=node;
-    }
-    if(!match || TreeView_GetSelection(tree)==match)return;
-    if(!SetWindowSubclass(owner,syncTree,UINT_PTR(tree),DWORD_PTR(match)))return;
-    TreeView_SelectItem(tree,match);
-    RemoveWindowSubclass(owner,syncTree,UINT_PTR(tree));
-}
-#endif
 void activate(bool initial=false){
     startup={};
     RestoreScope restoring;
@@ -217,11 +182,9 @@ void activate(bool initial=false){
     similarity::suspend();
     auto before=rows->location();
     bool result=similarity::restore(tab.similar,tab.location,tab.address);
-    if(!result && (before!=tab.location || rows->address()!=tab.address))
-        preview_path::navigate(owner,tab.address);
+    if(!result)preview_path::restoreLocation(owner,tab.location,tab.address);
     similarity::finishSwitch();
 #ifdef _WIN32
-    if(!result)highlightDatabase(tab);
     if(tab.sort && tab.sort!=sortOrder(list)){
         unsigned command=10070000+std::abs(tab.sort)-1;
         SendMessage(owner,WM_COMMAND,command,0);
@@ -358,6 +321,12 @@ void init(reaper_plugin_info_t* host,const char* path,requiem::RowResolver& reso
 }
 bool enabled(){return useTabs;}
 bool restoringSelection(){return switching;}
+void searchRecalled(){
+    if(!useTabs || !owner)return;
+    startup={};
+    pending={};
+    changed();
+}
 void update(HWND explorer){
     if(!useTabs || switching || !explorer)return;
     if(owner!=explorer){
