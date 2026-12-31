@@ -44,6 +44,10 @@ cmake --build build --config Release
 cmake --install build --config Release --prefix stage
 ```
 
+Windows and macOS builds link the [Media Explorer window controls](src/modules/explorer_frame) into the plugin as a static library by default. After configuring, run `cmake --build build --config Release --target requiem_explorer_frame` to build the library alone. Rebuild `requiem` to update the plugin.
+
+Add `-DREQUIEM_ENABLE_EXPLORER_FRAME=OFF` to the first command and rebuild the plugin to keep REAPER's original window behavior. Linux always uses the window manager's controls and skips this module.
+
 Similarity is included by default. To omit the tab, menu and local CLAP worker, add `-DREQUIEM_ENABLE_SIMILARITY=OFF` to the first command.
 
 Build without [AI sound search](src/modules/ai_sound_search/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_SEARCH=OFF` or without [AI sound design](src/modules/ai_sound_design/README.md) using `-DREQUIEM_ENABLE_AI_SOUND_DESIGN=OFF`. Disable either [ElevenLabs module](src/modules/elevenlabs/README.md) with `-DREQUIEM_ENABLE_AI_SOUND_GENERATION=OFF` or `-DREQUIEM_ENABLE_AI_VOICE_GENERATION=OFF`. Setting `-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF` removes translation, all AI panels and the [shared client](src/modules/search_translation/README.md).

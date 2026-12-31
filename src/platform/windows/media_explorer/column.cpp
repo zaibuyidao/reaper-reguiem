@@ -695,6 +695,9 @@ LRESULT CALLBACK parentProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) 
     if(m==WM_NOTIFY && l && preview_path::notify(reinterpret_cast<NMHDR*>(l)))return TRUE;
     if(m==WM_SIZE){
         auto result=DefSubclassProc(h,m,w,l);
+#ifdef REQUIEM_ENABLE_EXPLORER_FRAME
+        if(w==SIZE_MINIMIZED)return result;
+#endif
         search_tags::relayout(h);
         sidebar::relayout();
         right_sidebar::relayout();
@@ -1145,6 +1148,9 @@ void toggleColumn(ExtraColumn& c) {
 }
 }
 
+#ifdef REQUIEM_ENABLE_EXPLORER_FRAME
+HWND media::explorerWindow(){return explorer;}
+#endif
 void media::service(){tick();}
 void media::shutdown(){
     artwork_menu::shutdown();

@@ -1,0 +1,17 @@
+add_library(requiem_explorer_frame STATIC)
+target_include_directories(requiem_explorer_frame SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/vendor/reaper-sdk")
+target_compile_definitions(requiem_explorer_frame PUBLIC REQUIEM_ENABLE_EXPLORER_FRAME=1)
+set_target_properties(requiem_explorer_frame PROPERTIES POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden OBJCXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(WIN32)
+  target_sources(requiem_explorer_frame PRIVATE frame_win.cpp)
+  target_compile_definitions(requiem_explorer_frame PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(requiem_explorer_frame PRIVATE /utf-8 /W4 /EHsc)
+  target_link_libraries(requiem_explorer_frame PRIVATE user32 comctl32)
+elseif(APPLE)
+  target_sources(requiem_explorer_frame PRIVATE frame_mac.mm)
+  set_target_properties(requiem_explorer_frame PROPERTIES OBJCXX_STANDARD 17)
+  target_compile_definitions(requiem_explorer_frame PRIVATE SWELL_PROVIDED_BY_APP NOMINMAX)
+  target_link_libraries(requiem_explorer_frame PRIVATE "-framework Cocoa")
+endif()

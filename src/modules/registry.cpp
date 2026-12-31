@@ -1,5 +1,8 @@
 #include "core/module_registry.hpp"
 #include "media_explorer/module.hpp"
+#if defined(REQUIEM_ENABLE_EXPLORER_FRAME) && defined(_WIN32)
+#include "explorer_frame/explorer_frame.hpp"
+#endif
 #ifdef REQUIEM_ENABLE_AI_TOOLS
 #include "media_explorer/ai_sound_search.hpp"
 #endif
@@ -17,6 +20,10 @@
 namespace requiem {
 const Module modules[] = {
     {media::startExplorer, media::stopExplorer, media::service},
+#if defined(REQUIEM_ENABLE_EXPLORER_FRAME) && defined(_WIN32)
+    {explorer_frame::initialize, explorer_frame::shutdown,
+     [] { explorer_frame::update(media::explorerWindow()); }, Requirement::optional},
+#endif
 #ifdef REQUIEM_ENABLE_AI_TOOLS
     {[](reaper_plugin_info_t* info) { media::sound_search::init(info); return true; },
      media::sound_search::shutdown},

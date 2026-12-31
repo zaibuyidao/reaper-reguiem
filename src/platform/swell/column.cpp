@@ -1,4 +1,7 @@
 #include "views.hpp"
+#ifdef REQUIEM_ENABLE_EXPLORER_FRAME
+#include "modules/explorer_frame/explorer_frame.hpp"
+#endif
 #include "preview_panel.hpp"
 #include "preview_path.hpp"
 #include "search_tags.hpp"
@@ -536,6 +539,9 @@ void attach() {
 void update(){
     if(paused || changing)return;
     const auto now=Clock::now();
+#ifdef REQUIEM_ENABLE_EXPLORER_FRAME
+    if(explorer && IsWindow(explorer) && requiem::explorer_frame::minimized(explorer))return;
+#endif
     if(explorer && (!IsWindow(explorer) || (bar && GetMenu(explorer)!=bar) || !IsWindowVisible(explorer) ||
        GetDlgItem(explorer,1001)!=list || GetDlgItem(explorer,1046)!=wave))detach();
     if(now-scanned>300ms){

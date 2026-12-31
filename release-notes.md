@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.41
+
+- The floating Media Explorer on Windows now has native minimize, maximize/restore and close buttons. Docked windows keep REAPER's controls. macOS and Linux continue to use their existing window controls.
+- Windows restores the previous window size and position after docking, closing or quitting REAPER while minimized or maximized. On macOS, minimizing Media Explorer keeps the current sidebar page open, even with tabs off.
+
 ## 0.0.40
 
 - Added **Save Searches** to the left sidebar. Click **+ SAVE CURRENT SEARCH** to save a database or folder with its search terms and filters. Click an entry to recall it, rename it from the context menu or drag to reorder.

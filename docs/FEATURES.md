@@ -25,6 +25,10 @@ Open Media Explorer in REAPER and switch to the details view. Look for **Requiem
 
 On macOS, undock Media Explorer and give it focus to see the menu at the top of the screen. You can dock it again after changing settings. Requiem leaves REAPER’s main menu and the path bar unchanged when docked.
 
+## Floating Media Explorer window
+
+Use the native title bar buttons to minimize, maximize or restore, and close the floating Media Explorer. On Windows, restore a minimized window from its small title bar at the bottom left of the desktop. macOS uses the standard Zoom button. On Linux, the window manager controls the button layout and which windows minimize together. When docked, use REAPER's docker controls.
+
 ## Media Explorer tabs
 
 Turn on **Requiem → Enable Tabs** to show the tab strip. This setting is off by default and persists across restarts. Turning it off saves the session once and keeps the current view open. While tabs are off, browsing and restarting Media Explorer leave the saved session untouched. Turn tabs back on to resume it.

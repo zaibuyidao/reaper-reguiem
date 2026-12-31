@@ -44,6 +44,10 @@ cmake --build build --config Release
 cmake --install build --config Release --prefix stage
 ```
 
+Windows 和 macOS 默认将[媒体资源管理器窗口控制模块](src/modules/explorer_frame)静态链接到插件。配置后可用 `cmake --build build --config Release --target requiem_explorer_frame` 单独编译该模块。更新插件时还需重新构建 `requiem`。
+
+在第一条命令中添加 `-DREQUIEM_ENABLE_EXPLORER_FRAME=OFF` 并重新构建插件，即可恢复 REAPER 原有的窗口行为。Linux 始终使用窗口管理器提供的按钮，无需编译此模块。
+
 默认构建包含 Similarity。如需排除相似度页签、菜单和本地 CLAP 工作进程，请在第一条命令中添加 `-DREQUIEM_ENABLE_SIMILARITY=OFF`。
 
 构建时可用 `-DREQUIEM_ENABLE_AI_SOUND_SEARCH=OFF` 移除[智能音效搜索](src/modules/ai_sound_search/README.md)，用 `-DREQUIEM_ENABLE_AI_SOUND_DESIGN=OFF` 移除[音效设计助手](src/modules/ai_sound_design/README.md)。[ElevenLabs 两个模块](src/modules/elevenlabs/README.md) 可分别用 `-DREQUIEM_ENABLE_AI_SOUND_GENERATION=OFF` 和 `-DREQUIEM_ENABLE_AI_VOICE_GENERATION=OFF` 移除。`-DREQUIEM_ENABLE_SEARCH_TRANSLATION=OFF` 会移除搜索翻译、所有 AI 窗口和[共用的模型客户端](src/modules/search_translation/README.md)。
