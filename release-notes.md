@@ -1,5 +1,9 @@
 # Requiem release notes
 
+## 0.0.43
+
+- Removed the standalone Media Explorer startup test script from the source tree. The plugin's startup behavior is unchanged.
+
 ## 0.0.42
 
 - Media Explorer now applies your text sizes, row height, sidebars and enabled tabs as it opens, so the default layout no longer flashes into view first.
