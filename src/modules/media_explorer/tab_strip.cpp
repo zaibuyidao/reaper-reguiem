@@ -4,6 +4,9 @@
 #include <commctrl.h>
 #endif
 #include "tab_strip.hpp"
+#if defined(__APPLE__) && defined(REQUIEM_ENABLE_EXPLORER_STARTUP)
+#include "modules/explorer_startup/explorer_startup.hpp"
+#endif
 #include "preview_io.hpp"
 #include "silence.hpp"
 #include <algorithm>
@@ -56,6 +59,10 @@ std::wstring title(const Tab& tab){
     if(!f.metadata.label.empty())return f.metadata.label;
     if(!f.ucs.label.empty())return f.ucs.label;
     auto label=f.path.empty()?tab.location:f.path;
+#if defined(__APPLE__) && defined(REQUIEM_ENABLE_EXPLORER_STARTUP)
+    if(label.empty() && session().tabs.size()==1)
+        label=requiem::explorer_startup::openingLocation(GetParent(bar));
+#endif
     auto last=label.find_last_not_of(L"/\\");
     if(last!=label.npos && last>1){
         auto sep=label.find_last_of(L"/\\",last);

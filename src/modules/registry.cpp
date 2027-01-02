@@ -1,5 +1,8 @@
 #include "core/module_registry.hpp"
 #include "media_explorer/module.hpp"
+#ifdef REQUIEM_ENABLE_EXPLORER_STARTUP
+#include "explorer_startup/explorer_startup.hpp"
+#endif
 #if defined(REQUIEM_ENABLE_EXPLORER_FRAME) && defined(_WIN32)
 #include "explorer_frame/explorer_frame.hpp"
 #endif
@@ -36,6 +39,9 @@ const Module modules[] = {
 #endif
 #ifdef REQUIEM_ENABLE_MIDI_EDITORS
     {midi_editors::initialize, midi_editors::shutdown, midi_editors::service, Requirement::optional},
+#endif
+#ifdef REQUIEM_ENABLE_EXPLORER_STARTUP
+    {explorer_startup::initialize, explorer_startup::shutdown, nullptr, Requirement::optional},
 #endif
 };
 const std::size_t moduleCount = std::size(modules);

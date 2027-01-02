@@ -2,13 +2,16 @@
 
 新增功能放在 `src/modules/<模块名>/`，与 `media_explorer/` 同级。模块负责自己的动作、窗口、设置和后台任务。核心入口只处理 REAPER 宿主和通用生命周期。
 
-以下三个模块默认启用，可分别用 CMake 的 `-D选项名=OFF` 排除。它们与搜索翻译、AI 和相似度的构建开关相互独立。
+以下模块默认启用，可分别用 CMake 的 `-D选项名=OFF` 排除。它们与搜索翻译、AI 和相似度的构建开关相互独立。
 
 | 模块 | CMake 选项 | 动作分区 |
 | --- | --- | --- |
 | [高级独奏](advanced_solo/advanced_solo.cpp) | `REQUIEM_ENABLE_ADVANCED_SOLO` | Main |
 | [默认 MIDI 力度](midi_velocity/midi_velocity.cpp) | `REQUIEM_ENABLE_MIDI_VELOCITY` | MIDI Editor |
 | [原生 MIDI 多窗口](midi_editors/README.md) | `REQUIEM_ENABLE_MIDI_EDITORS` | Main，全局快捷键 |
+| [媒体资源管理器首次布局](explorer_startup/explorer_startup.cpp) | `REQUIEM_ENABLE_EXPLORER_STARTUP` | 无新增动作 |
+
+首次布局模块在窗口打开时调用媒体资源管理器现有的更新流程。Windows 只监听 REAPER 主线程中媒体资源管理器窗口的创建和显示，macOS 和 Linux 使用主分区动作 50124 的执行后回调。禁用该模块或注册失败时，原来的定时扫描仍然生效。窗口按钮模块 `REQUIEM_ENABLE_EXPLORER_FRAME` 可独立开关。
 
 默认力度只读写 REAPER 资源目录下 `Requiem/requiem.ini` 的 `[MIDIEditor]` 节和 `DefaultMidiNoteVelocity` 键。第一次保存时创建目录，写入时保留其他设置。
 

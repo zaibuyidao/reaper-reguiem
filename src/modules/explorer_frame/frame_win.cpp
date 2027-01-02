@@ -82,6 +82,7 @@ bool initialize(reaper_plugin_info_t* info){
 }
 
 void update(HWND window){
+    if(!host)return;
     if(window!=explorer){
         detach();
         if(!window || !SetWindowSubclass(window,frameProc,subclassId,0))return;

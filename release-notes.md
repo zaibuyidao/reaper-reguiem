@@ -1,5 +1,10 @@
 # Requiem release notes
 
+## 0.0.42
+
+- Media Explorer now applies your text sizes, row height, sidebars and enabled tabs as it opens, so the default layout no longer flashes into view first.
+- On macOS, opening an audio file directly now shows the available folder name on the first tab without briefly displaying `PeekTree`.
+
 ## 0.0.41
 
 - The floating Media Explorer on Windows now has native minimize, maximize/restore and close buttons. Docked windows keep REAPER's controls. macOS and Linux continue to use their existing window controls.

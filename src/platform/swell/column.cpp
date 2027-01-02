@@ -662,5 +662,6 @@ bool initialize(reaper_plugin_info_t* info){
 void service(){
     try {update();}catch(...){paused=true;detach();}
 }
+void refreshExplorer(){scanned={}; service();}
 void shutdown(){artwork_menu::shutdown();detach();browser_tabs::shutdown();sidebar::shutdown();search_tags::shutdown();rows.shutdown();peaks.shutdown();covers::shutdown();}
 }

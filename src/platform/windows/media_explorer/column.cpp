@@ -1152,6 +1152,7 @@ void toggleColumn(ExtraColumn& c) {
 HWND media::explorerWindow(){return explorer;}
 #endif
 void media::service(){tick();}
+void media::refreshExplorer(){lastScan=0; tick();}
 void media::shutdown(){
     artwork_menu::shutdown();
     detach(); browser_tabs::shutdown(); sidebar::shutdown(); search_tags::shutdown(); computer_tree::shutdown(); resolver.shutdown(); peaks.shutdown();covers::shutdown();

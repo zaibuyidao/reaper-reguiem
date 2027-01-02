@@ -10,5 +10,7 @@ HWND explorerWindow();
 // Implemented by the native Windows or SWELL adapter.
 bool initialize(reaper_plugin_info_t*);
 void service();
+// Run the normal attachment pass without waiting for the next window scan.
+void refreshExplorer();
 void shutdown();
 }
